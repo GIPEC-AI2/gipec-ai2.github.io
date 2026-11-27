@@ -708,6 +708,10 @@ summary{padding:3px 0}
       📷 Upload images or videos
       <span>One or many at once</span>
     </button>
+    <button class="bigphoto snipbtn" id="snipBtn" type="button" title="Snip a post from your e-mail, your own Facebook or Instagram, or any other window">
+      📸 Snip from screen
+      <span>E-mail, Facebook, any window</span>
+    </button>
     <input type="file" id="heroFile" accept="image/*,video/*" multiple style="display:none" onchange="heroPick(this.files)">
     <div class="herotext">
       <b>Drop one or many images or videos here — each one becomes its own case.</b> <span style="font-weight:500;color:#5b6678">Or click the green button, or press Ctrl+V to paste a screenshot.</span>
@@ -6197,10 +6201,83 @@ if('serviceWorker' in navigator){window.addEventListener('load',function(){navig
 .srcchip.on{color:#fff;border-color:transparent}
 .srcchip.meta.on{background:#1f5fd6}.srcchip[data-app=Instagram].on{background:#e0457b}.srcchip[data-app=Threads].on{background:#111}
 .srcchip[data-app=WhatsApp].on{background:#1f9d55}.srcchip[data-app=Messenger].on{background:#7c3aed}.srcchip[data-app=Other].on{background:#64748b}
+.srcchip[data-app=X].on{background:#111}.srcchip[data-app=Telegram].on{background:#229ed9}.srcchip[data-app=YouTube].on{background:#d62a2a}.srcchip[data-app=TikTok].on{background:#3a3a3a}
 .srcnote{font-size:12px;color:#8a5a00;margin-top:5px}
 .srcnote.ok{color:#475569}
 .srcnote b{color:#0f2a5c}
 </style>
+<style id="spear-snip-css">
+.bigphoto.snipbtn{background:#1f4f9c}
+.bigphoto.snipbtn:hover{background:#173f7f}
+#snipOv{position:fixed;inset:0;z-index:99999;background:rgba(6,14,30,.92);display:flex;flex-direction:column;font-family:Inter,system-ui,"Segoe UI",Arial,sans-serif}
+#snipOv .sbar{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:12px 16px;background:#0f2a5c;color:#fff}
+#snipOv .sbar b{font-size:19px;margin-right:auto}
+#snipOv .sbar button{font:800 17px Inter,system-ui,Arial,sans-serif;border:0;border-radius:10px;padding:12px 18px;cursor:pointer}
+#snipOv .sgo{background:#2F855A;color:#fff}#snipOv .sgo:disabled{opacity:.45;cursor:default}
+#snipOv .sall{background:#fff;color:#0f2a5c}#snipOv .sno{background:#c62f2f;color:#fff}
+#snipOv .sstage{flex:1;overflow:auto;display:flex;align-items:flex-start;justify-content:center;padding:14px}
+#snipOv .swrap{position:relative;cursor:crosshair;user-select:none;touch-action:none}
+#snipOv .swrap img{display:block;max-width:calc(100vw - 28px);max-height:calc(100vh - 110px);box-shadow:0 10px 40px rgba(0,0,0,.6)}
+#snipOv .sbox{position:absolute;border:3px solid #ffd23f;box-shadow:0 0 0 9999px rgba(0,0,0,.45);display:none;pointer-events:none}
+</style>
+<script id="spear-snip">
+/* 📸 Snip from screen: Eric picks a window (his e-mail, his own Facebook or Instagram, anything open),
+   drags a box around the post, and the snip goes into SPEAR exactly like an uploaded screenshot.
+   The browser asks which window to share every time, and the picture is taken once: nothing is recorded.
+   Works in Chrome and Edge on a computer; the button hides itself where screen capture is not available. */
+(function(){
+  var btn=document.getElementById('snipBtn'); if(!btn)return;
+  if(!(navigator.mediaDevices&&navigator.mediaDevices.getDisplayMedia)){btn.style.display='none';return}
+  function grab(){
+    var opts={video:{displaySurface:'window'},audio:false,selfBrowserSurface:'exclude',surfaceSwitching:'exclude'};
+    var ctl=null;try{if(window.CaptureController){ctl=new CaptureController();opts.controller=ctl}}catch(e){}
+    return navigator.mediaDevices.getDisplayMedia(opts).then(function(stream){
+      try{if(ctl&&ctl.setFocusBehavior)ctl.setFocusBehavior('no-focus-change')}catch(e){}
+      var v=document.createElement('video');v.muted=true;v.playsInline=true;v.srcObject=stream;
+      return v.play().then(function(){return new Promise(function(r){setTimeout(r,450)})}).then(function(){
+        var c=document.createElement('canvas');c.width=v.videoWidth;c.height=v.videoHeight;
+        c.getContext('2d').drawImage(v,0,0);stream.getTracks().forEach(function(t){t.stop()});return c;
+      },function(e){stream.getTracks().forEach(function(t){t.stop()});throw e});
+    });
+  }
+  function send(canvas){
+    canvas.toBlob(function(b){
+      if(!b){toast&&toast('The snip could not be saved');return}
+      var d=new Date(),stamp=d.toISOString().slice(0,16).replace(/[-:T]/g,'');
+      var f=new File([b],'SPEAR_snip_'+stamp+'.png',{type:'image/png'});
+      if(typeof heroPick==='function')heroPick([f]);
+    },'image/png');
+  }
+  function crop(src,r){var c=document.createElement('canvas');c.width=Math.max(1,Math.round(r.w));c.height=Math.max(1,Math.round(r.h));
+    c.getContext('2d').drawImage(src,r.x,r.y,r.w,r.h,0,0,c.width,c.height);return c}
+  function pick(src){
+    var ov=document.createElement('div');ov.id='snipOv';
+    ov.innerHTML='<div class="sbar"><b>Drag a box around the post</b><button class="sgo" disabled>✓ Use this box</button><button class="sall">Use the whole window</button><button class="sno">✕ Cancel</button></div>'+
+      '<div class="sstage"><div class="swrap"><img alt="Your snip"><div class="sbox"></div></div></div>';
+    document.body.appendChild(ov);
+    var img=ov.querySelector('img'),box=ov.querySelector('.sbox'),wrap=ov.querySelector('.swrap'),go=ov.querySelector('.sgo');
+    img.src=src.toDataURL('image/png');
+    var a=null,sel=null;
+    function pt(e){var b=img.getBoundingClientRect();return {x:Math.max(0,Math.min(b.width,e.clientX-b.left)),y:Math.max(0,Math.min(b.height,e.clientY-b.top))}}
+    function draw(p){var x=Math.min(a.x,p.x),y=Math.min(a.y,p.y),w=Math.abs(p.x-a.x),h=Math.abs(p.y-a.y);
+      sel={x:x,y:y,w:w,h:h};box.style.display='block';box.style.left=x+'px';box.style.top=y+'px';box.style.width=w+'px';box.style.height=h+'px';go.disabled=!(w>12&&h>12)}
+    wrap.addEventListener('pointerdown',function(e){e.preventDefault();wrap.setPointerCapture(e.pointerId);a=pt(e);draw(a)});
+    wrap.addEventListener('pointermove',function(e){if(a)draw(pt(e))});
+    wrap.addEventListener('pointerup',function(e){if(a){draw(pt(e));a=null}});
+    function close(){document.removeEventListener('keydown',key);ov.remove()}
+    function key(e){if(e.key==='Escape')close();if(e.key==='Enter'&&!go.disabled)go.click()}
+    document.addEventListener('keydown',key);
+    ov.querySelector('.sno').onclick=close;
+    ov.querySelector('.sall').onclick=function(){close();send(src)};
+    go.onclick=function(){var k=src.width/img.getBoundingClientRect().width;close();
+      send(crop(src,{x:sel.x*k,y:sel.y*k,w:sel.w*k,h:sel.h*k}))};
+  }
+  btn.addEventListener('click',function(){
+    grab().then(pick,function(e){if(e&&e.name!=='NotAllowedError'&&e.name!=='AbortError'){var s=document.getElementById('heroStat');if(s){s.className='herostat err';s.textContent='The snip did not work: '+String(e.message||e).slice(0,120)}}});
+  });
+  window.spearSnip={pick:pick,send:send};
+})();
+</script>
 <script id="spear-intake">
 /* Intake tracking (Oct 2026)
    - "Where is it from?" picker on the upload box. Every file loaded by hand is stamped with
@@ -6213,6 +6290,7 @@ if('serviceWorker' in navigator){window.addEventListener('load',function(){navig
      Child-safety cases are never sent. */
 (function () {
   var APPS = ['Facebook', 'Instagram', 'Threads', 'WhatsApp', 'Messenger'];
+  var OTHER_APPS = ['X', 'Telegram', 'YouTube', 'TikTok'];
   var KEY_APP = 'spear_source_app', KEY_EV = 'spear_evidence_sent_v1';
   function getApp() { try { return localStorage.getItem(KEY_APP) || ''; } catch (e) { return ''; } }
   function setApp(v) { try { localStorage.setItem(KEY_APP, v); } catch (e) {} paint(); }
@@ -6223,6 +6301,10 @@ if('serviceWorker' in navigator){window.addEventListener('load',function(){navig
     if (/whatsapp|wa\.me/.test(s)) return 'WhatsApp';
     if (/messenger|m\.me\//.test(s)) return 'Messenger';
     if (/facebook|fb\.com|fb\.me|(^|[^a-z])fb([^a-z]|$)|katana/.test(s)) return 'Facebook';
+    if (/twitter|(^|[^a-z])x\.com/.test(s)) return 'X';
+    if (/telegram|(^|[^a-z])t\.me\//.test(s)) return 'Telegram';
+    if (/youtube|youtu\.be/.test(s)) return 'YouTube';
+    if (/tiktok/.test(s)) return 'TikTok';
     return '';
   }
   async function shaOf(dataUrl) {
@@ -6247,7 +6329,7 @@ if('serviceWorker' in navigator){window.addEventListener('load',function(){navig
       if (it.meta) { it.upload_kind = it.type || 'image'; it.platform = app; }
     } else if (/^https?:/.test(it.url || '')) {
       var a = appFromText((it.url || '').split(' ')[0]);
-      it.intake = 'link'; it.source_app = a; it.meta = !!a;
+      it.intake = 'link'; it.source_app = a; it.meta = APPS.indexOf(a) >= 0;
     } else return;
     it.intake_at = nowIso();
   }
@@ -6274,7 +6356,8 @@ if('serviceWorker' in navigator){window.addEventListener('load',function(){navig
     var row = document.createElement('div'); row.className = 'srcrow'; row.id = 'srcRow';
     row.innerHTML = '<span class="sl">Where is it from?</span>' +
       APPS.map(function (a) { return '<button type="button" class="srcchip meta" data-app="' + a + '">' + a + '</button>'; }).join('') +
-      '<button type="button" class="srcchip" data-app="Other" title="Not from a Meta app">Other</button>';
+      OTHER_APPS.map(function (a) { return '<button type="button" class="srcchip" data-app="' + a + '">' + a + '</button>'; }).join('') +
+      '<button type="button" class="srcchip" data-app="Other" title="Somewhere else">Other</button>';
     host.insertAdjacentElement('afterend', row);
     var note = document.createElement('div'); note.id = 'srcNote'; note.className = 'srcnote'; row.insertAdjacentElement('afterend', note);
     row.addEventListener('click', function (e) { var b = e.target.closest('.srcchip'); if (b) setApp(getApp() === b.dataset.app ? '' : b.dataset.app); });
