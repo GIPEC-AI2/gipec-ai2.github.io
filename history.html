@@ -59,11 +59,12 @@ details.pics summary{cursor:pointer;font:800 18px Inter,system-ui,Arial,sans-ser
     <input type="search" id="q" placeholder="Search: @account, a word, a link, Al-Furqan, WANGHAF…" autocomplete="off">
     <select id="days" title="Period"><option value="0">All time</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option></select>
     <select id="cat" title="Category"><option value="">All categories</option></select>
-    <button class="chip" id="xlsbtn" style="background:#1f7a45;color:#fff;border-color:#1f7a45">📊 Meta files to Excel</button>
+    <button class="chip" id="xlsbtn" style="background:#1f7a45;color:#fff;border-color:#1f7a45">📊 Files to Excel</button>
   </div>
   <div id="xlsbox" style="display:none;margin:10px 0;border:2px solid #1f7a45;border-radius:12px;padding:14px;background:#eef6f1">
-    <b style="font-size:17px;color:#1a4d37">Export your Meta files to Excel</b>
-    <div class="sub" style="margin:4px 0 10px">Every Meta post you have put into SPEAR (Facebook, Instagram, Threads, WhatsApp, Messenger), in your Meta submission columns, with the picture you captured and a live link. Includes archived cases.</div>
+    <b style="font-size:17px;color:#1a4d37">Export your files to Excel</b>
+    <div class="sub" style="margin:4px 0 8px">1. Pick the platform. 2. Pick the month. 3. Download. Each file has the picture you captured and a live link. Includes archived cases.</div>
+    <div id="xplat" style="display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px"></div>
     <select id="xmonth" style="font:16px Inter,system-ui,Arial,sans-serif;padding:10px;border:1px solid #c9d6f3;border-radius:10px"><option>Loading months…</option></select>
     <button class="btn doss" id="xgo" style="display:inline-block;margin-left:8px">⬇ Download Excel file</button>
     <span id="xmsg" style="margin-left:10px;color:#1a4d37;font-weight:600"></span>
@@ -174,36 +175,58 @@ $('pgrid').addEventListener('click',async e=>{const b=e.target.closest('[data-pd
 /* Meta files to Excel: pulls every case from the server (all states), keeps the Meta ones, and writes an
    .xlsx in the analyst's Meta submission columns: one tab per month, or one month. */
 const META_RX=/facebook|instagram|threads|whatsapp|messenger|\bmeta\b/i;
-let XALL=null;
+/* platforms Eric can export: Meta (his submission format) or any other platform, or everything */
+const XPLATS=[
+  {k:'meta',n:'Meta',c:'#1f5fd6',rx:/facebook|instagram|threads|whatsapp|messenger|\bmeta\b|fb\.com/i,app:'Insta/Facebook',rep:'Reported to Meta'},
+  {k:'x',n:'X (Twitter)',c:'#111111',rx:/twitter|\bx\.com|^x$/i},
+  {k:'telegram',n:'Telegram',c:'#229ed9',rx:/telegram|\bt\.me\//i},
+  {k:'youtube',n:'YouTube',c:'#d62a2a',rx:/youtube|youtu\.be/i},
+  {k:'tiktok',n:'TikTok',c:'#3a3a3a',rx:/tiktok/i},
+  {k:'bluesky',n:'Bluesky',c:'#1185fe',rx:/bluesky|bsky/i},
+  {k:'other',n:'Other',c:'#64748b'},
+  {k:'all',n:'All platforms',c:'#1f7a45'}];
+let XP='meta';try{const q=new URLSearchParams(location.search).get('xls');if(q&&XPLATS.some(p=>p.k===q))XP=q}catch(e){}
+const xPlat=()=>XPLATS.find(p=>p.k===XP)||XPLATS[0];
+function platOf(it){const f=[it.source_app,it.platform,String(it.url||'').split(' ')[0],it.desc];
+  for(const v of f){const s=String(v||'').trim();if(!s||/^upload|^other$/i.test(s))continue;for(const p of XPLATS)if(p.rx&&p.rx.test(s))return p.k}
+  return 'other'}
+let XALL=null,XCASES=null;
 const monthKey=it=>{const s=String(it.captured||it.when||'');const d=new Date(s.replace(' ','T'));return isNaN(d)?(s.slice(0,7)||'unknown'):d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')};
 const monthName=k=>/^\d{4}-\d\d$/.test(k)?new Date(k+'-15').toLocaleString('en-US',{month:'long',year:'numeric'}):'Date unknown';
 async function xFetchAll(){
-  if(XALL)return XALL;let all=[],off=0,tot=1;
+  if(!XCASES)XCASES=await xFetchCases();
+  XALL=XCASES.filter(it=>XP==='all'||platOf(it)===XP);return XALL}
+async function xFetchCases(){
+  let all=[],off=0,tot=1;
   while(off<tot&&off<5000){const p=new URLSearchParams({state:'all',limit:200,offset:off});
     const r=await fetch(API+'/api/history?'+p,{headers:H()});if(!r.ok)throw new Error('error '+r.status);
     const j=await r.json();tot=j.total;all=all.concat(j.items);off+=j.items.length;if(!j.items.length)break}
-  XALL=all.filter(it=>!it.child_safety&&META_RX.test([it.source_app,it.platform,it.desc,it.url].map(x=>String(x||'')).join(' ')));return XALL}
+  return all.filter(it=>!it.child_safety)}
+const appName=it=>{const k=platOf(it);if(k==='meta')return metaApp(it);const p=XPLATS.find(x=>x.k===k);return k==='other'?(it.source_app&&!/^other$/i.test(it.source_app)?it.source_app:''):(p?p.n:'')};
+function xPaintPlat(){$('xplat').innerHTML=XPLATS.map(p=>'<button type="button" data-xp="'+p.k+'" style="font:700 15px Inter,system-ui,Arial,sans-serif;padding:9px 14px;border-radius:10px;cursor:pointer;border:2px solid '+p.c+';'+(p.k===XP?'background:'+p.c+';color:#fff':'background:#fff;color:'+p.c)+'">'+p.n+'</button>').join('')}
+async function xFillMonths(){const P=xPlat();$('xmsg').textContent='Loading your '+P.n+' files…';
+  try{const m=await xFetchAll();const ks=[...new Set(m.map(monthKey))].sort().reverse();
+    $('xmonth').innerHTML='<option value="all">All months (one tab per month) · '+m.length+' files</option>'+ks.map(k=>'<option value="'+k+'">'+monthName(k)+' · '+m.filter(x=>monthKey(x)===k).length+' files</option>').join('');
+    $('xmsg').textContent=m.length?'':(XP==='meta'?'No Meta files found yet. Set "Where is it from?" to the Meta app when you upload.':'No '+P.n+' files found yet. Set "Where is it from?" when you upload, or include the link.')}catch(e){$('xmsg').textContent='Could not load: '+e.message}}
 const metaApp=it=>{const s=String(it.source_app||'')+' '+String(it.platform||'');if(META_RX.test(s))return (it.source_app||it.platform);const m=([it.url,it.desc].map(x=>String(x||'')).join(' ').match(/facebook|instagram|threads|whatsapp|messenger/i)||[''])[0];return m?m[0].toUpperCase()+m.slice(1).toLowerCase():''};
 function xLoadLib(){return window.XLSX?Promise.resolve():new Promise((ok,no)=>{const s=document.createElement('script');s.src='https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';s.onload=ok;s.onerror=()=>no(new Error('Excel tool did not load'));document.head.appendChild(s)})}
 $('xlsbtn').onclick=async()=>{const box=$('xlsbox');box.style.display=box.style.display==='none'?'block':'none';if(box.style.display==='none')return;
-  $('xmsg').textContent='Loading your Meta files…';
-  try{const m=await xFetchAll();const ks=[...new Set(m.map(monthKey))].sort().reverse();
-    $('xmonth').innerHTML='<option value="all">All months (one tab per month) · '+m.length+' files</option>'+ks.map(k=>'<option value="'+k+'">'+monthName(k)+' · '+m.filter(x=>monthKey(x)===k).length+' files</option>').join('');
-    $('xmsg').textContent=m.length?'':'No Meta files found yet. Set "Where is it from?" to the Meta app when you upload.'}catch(e){$('xmsg').textContent='Could not load: '+e.message}};
+  xPaintPlat();await xFillMonths()};
+$('xplat').addEventListener('click',async e=>{const b=e.target.closest('[data-xp]');if(!b)return;XP=b.dataset.xp;xPaintPlat();await xFillMonths()});
 $('xgo').onclick=async()=>{const b=$('xgo');b.disabled=true;$('xmsg').textContent='Building your Excel file…';
-  try{await xLoadExcel();const m=await xFetchAll();const pick=$('xmonth').value;
+  try{await xLoadExcel();const m=await xFetchAll();const pick=$('xmonth').value;const P=xPlat(),isM=XP==='meta';
     const wb=new ExcelJS.Workbook();wb.creator='GIPEC AI² · Project SPEAR';
     const ks=pick==='all'?[...new Set(m.map(monthKey))].sort():[pick];
     const thumbs={};let done=0;const need=m.filter(x=>pick==='all'||monthKey(x)===pick).filter(x=>x.has_picture);
     const q=need.slice();await Promise.all([0,1,2,3].map(async()=>{while(q.length){const it=q.shift();thumbs[it.id]=await xThumb(it.id);done++;$('xmsg').textContent='Adding pictures… '+done+' of '+need.length}}));
     const add=(name,list)=>{const ws=wb.addWorksheet(name.slice(0,31),{views:[{state:'frozen',ySplit:1}]});
-      ws.columns=[{header:'Date Found',width:12},{header:'Picture (as captured)',width:24},{header:'Type',width:18},{header:'Insta/Facebook',width:14},{header:'User',width:22},
+      ws.columns=[{header:'Date Found',width:12},{header:'Picture (as captured)',width:24},{header:'Type',width:18},{header:isM?'Insta/Facebook':'Platform',width:14},{header:'User',width:22},
         {header:'Live link',width:38},{header:'Link type',width:22},{header:'Notes/context',width:60},{header:'Your note',width:28},{header:'Risk (1-10)',width:10},
-        {header:'Status',width:16},{header:'Reported to Meta',width:14},{header:'SPEAR case',width:18}];
+        {header:'Status',width:16},{header:isM?'Reported to Meta':'Reported',width:14},{header:'SPEAR case',width:18}];
       const h=ws.getRow(1);h.font={bold:true,color:{argb:'FFFFFFFF'}};h.fill={type:'pattern',pattern:'solid',fgColor:{argb:'FF0F2A5C'}};h.alignment={vertical:'middle',wrapText:true};h.height=30;
       list.sort((a,b)=>String(a.captured||a.when).localeCompare(String(b.captured||b.when))).forEach((it,n)=>{
         const lk=xLink(it);
-        const r=ws.addRow([String(it.captured||it.when||'').slice(0,10),it.has_picture?'':'No picture saved',catName(it.category),metaApp(it),it.poster||'',
+        const r=ws.addRow([String(it.captured||it.when||'').slice(0,10),it.has_picture?'':'No picture saved',catName(it.category),appName(it),it.poster||'',
           lk.url?{text:lk.url,hyperlink:lk.url}:'',lk.kind,String(it.desc||'').replace(/\s+/g,' ').slice(0,1500),it.notes||'',
           it.score!=null&&!isNaN(+it.score)?+it.score:(it.score||''),STATE[it.state]||it.state||'',it.reportedAt?String(it.reportedAt).slice(0,10):'',it.name||it.id]);
         r.alignment={vertical:'top',wrapText:true};
@@ -211,10 +234,10 @@ $('xgo').onclick=async()=>{const b=$('xgo');b.disabled=true;$('xmsg').textConten
         const th=thumbs[it.id];
         if(th){r.getCell(2).value='';r.height=120;const id=wb.addImage({base64:th.b64,extension:'jpeg'});ws.addImage(id,{tl:{col:1.05,row:r.number-1+0.05},ext:{width:th.w,height:th.h}})}
       })};
-    if(pick==='all')add('All Meta files',m.slice());
+    if(pick==='all')add(XP==='all'?'All files':'All '+P.n.split(' ')[0]+' files',m.slice());
     ks.forEach(k=>add(monthName(k),m.filter(x=>monthKey(x)===k)));
     const buf=await wb.xlsx.writeBuffer();const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([buf],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));
-    a.download='SPEAR_Meta_files_'+(pick==='all'?'all_months':pick)+'.xlsx';document.body.appendChild(a);a.click();a.remove();
+    a.download='SPEAR_'+(XP==='all'?'All':P.n.split(' ')[0])+'_files_'+(pick==='all'?'all_months':pick)+'.xlsx';document.body.appendChild(a);a.click();a.remove();
     $('xmsg').textContent='Downloaded ✓ ('+need.length+' pictures included)';}catch(e){$('xmsg').textContent='Could not build the file: '+e.message}
   b.disabled=false};
 function xLoadExcel(){return window.ExcelJS?Promise.resolve():new Promise((ok,no)=>{const s=document.createElement('script');s.src='https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js';s.onload=ok;s.onerror=()=>no(new Error('Excel tool did not load'));document.head.appendChild(s)})}
@@ -223,13 +246,17 @@ async function xThumb(id){try{const r=await fetch(API+'/api/history/thumb/'+enco
   const c=document.createElement('canvas');c.width=w*2;c.height=h*2;const g=c.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height);g.drawImage(bm,0,0,c.width,c.height);
   return {b64:c.toDataURL('image/jpeg',0.85),w,h}}catch(e){return null}}
 function xLink(it){const u=String(it.url||'').split(' ')[0];if(/^https?:\/\//.test(u))return {url:u,kind:'Post link'};
-  const app=metaApp(it).toLowerCase();
+  const app=appName(it).toLowerCase();
   let hd=String(it.poster||'').trim(),kind='Account page';
   if(!/^@?[A-Za-z0-9._]{2,30}$/.test(hd)||/unknown/i.test(hd)){const mm=String(it.desc||'').match(/(?:by|account|user|from|profile)\s+(?:user\s+|account\s+)?['"‘“]@?([A-Za-z0-9._]{3,30})['"’”]/i);hd=mm?mm[1]:'';kind='Account page (read from picture)'}
   hd=hd.replace(/^@/,'');if(!hd)return {url:'',kind:'No link captured: see picture'};
   if(app.startsWith('facebook'))return {url:'https://www.facebook.com/'+hd,kind};
   if(app.startsWith('threads'))return {url:'https://www.threads.net/@'+hd,kind};
   if(app.startsWith('instagram'))return {url:'https://www.instagram.com/'+hd+'/',kind};
+  if(app.startsWith('x'))return {url:'https://x.com/'+hd,kind};
+  if(app.startsWith('tiktok'))return {url:'https://www.tiktok.com/@'+hd,kind};
+  if(app.startsWith('youtube'))return {url:'https://www.youtube.com/@'+hd,kind};
+  if(app.startsWith('telegram'))return {url:'https://t.me/'+hd,kind};
   return {url:'',kind:'No link captured: see picture'}}
 try{if(new URLSearchParams(location.search).get('xls'))setTimeout(()=>$('xlsbtn').click(),300)}catch(e){}
 try{const q=new URLSearchParams(location.search).get('q');if(q){$('q').value=q;S.q=q}}catch(e){}
