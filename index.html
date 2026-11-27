@@ -6219,6 +6219,10 @@ if('serviceWorker' in navigator){window.addEventListener('load',function(){navig
 #snipOv .swrap{position:relative;cursor:crosshair;user-select:none;touch-action:none}
 #snipOv .swrap img{display:block;max-width:calc(100vw - 28px);max-height:calc(100vh - 110px);box-shadow:0 10px 40px rgba(0,0,0,.6)}
 #snipOv .sbox{position:absolute;border:3px solid #ffd23f;box-shadow:0 0 0 9999px rgba(0,0,0,.45);display:none;pointer-events:none}
+#snipFab{position:fixed;right:106px;bottom:18px;z-index:9999;width:78px;height:78px;border-radius:50%;border:4px solid #fff;background:#e8730c;color:#fff;font:800 13px Inter,system-ui,Arial,sans-serif;cursor:pointer;box-shadow:0 6px 18px rgba(0,0,0,.3);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;padding:0}
+#snipFab .i{font-size:30px;line-height:1}
+#snipFab:hover{background:#c95f05}
+@media print{#snipFab{display:none!important}}
 </style>
 <script id="spear-snip">
 /* 📸 Snip from screen: Eric picks a window (his e-mail, his own Facebook or Instagram, anything open),
@@ -6272,9 +6276,13 @@ if('serviceWorker' in navigator){window.addEventListener('load',function(){navig
     go.onclick=function(){var k=src.width/img.getBoundingClientRect().width;close();
       send(crop(src,{x:sel.x*k,y:sel.y*k,w:sel.w*k,h:sel.h*k}))};
   }
-  btn.addEventListener('click',function(){
-    grab().then(pick,function(e){if(e&&e.name!=='NotAllowedError'&&e.name!=='AbortError'){var s=document.getElementById('heroStat');if(s){s.className='herostat err';s.textContent='The snip did not work: '+String(e.message||e).slice(0,120)}}});
-  });
+  function start(){
+    grab().then(pick,function(e){if(e&&e.name!=='NotAllowedError'&&e.name!=='AbortError'){var s=document.getElementById('heroStat');if(s){s.className='herostat err';s.textContent='The snip did not work: '+String(e.message||e).slice(0,120)}}else if(e&&window.toast)toast('Snip cancelled')});
+  }
+  btn.addEventListener('click',start);
+  /* the same Snip as a round orange button at the bottom of the screen, beside Talk */
+  var fab=document.createElement('button');fab.id='snipFab';fab.type='button';fab.title='Snip a post from your e-mail, your Facebook or any window';
+  fab.innerHTML='<span class="i">✂️</span>Snip';fab.addEventListener('click',start);document.body.appendChild(fab);
   window.spearSnip={pick:pick,send:send};
 })();
 </script>
