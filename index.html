@@ -6286,6 +6286,25 @@ if('serviceWorker' in navigator){window.addEventListener('load',function(){navig
   window.spearSnip={pick:pick,send:send};
 })();
 </script>
+<script id="spear-attack-alert">
+/* Red banner for "POSSIBLE ATTACK PLAN" findings (TCC watch on the server). Any line of a case that starts
+   with that warning is shown as a red bar so it cannot be missed. The analyst decides who to notify. */
+(function(){
+  var KEY='⚠ POSSIBLE ATTACK PLAN',busy=false;
+  function mark(){busy=false;
+    var els=document.querySelectorAll('li,div,span,p,td,b,small');
+    for(var i=0;i<els.length;i++){var el=els[i];
+      if(el.dataset.attackAlert||el.children.length>3)continue;
+      var t=(el.textContent||'').trim();
+      if(t.indexOf(KEY)===0&&t.length<600){
+        el.dataset.attackAlert='1';
+        el.style.cssText+=';display:block;background:#c62f2f;color:#fff;font-weight:800;padding:10px 12px;border-radius:8px;margin:6px 0;font-size:15px;line-height:1.4';
+      }}}
+  function later(){if(!busy){busy=true;requestAnimationFrame(mark)}}
+  new MutationObserver(later).observe(document.documentElement,{childList:true,subtree:true,characterData:true});
+  later();
+})();
+</script>
 <script id="spear-intake">
 /* Intake tracking (Oct 2026)
    - "Where is it from?" picker on the upload box. Every file loaded by hand is stamped with
