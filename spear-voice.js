@@ -7,7 +7,9 @@
   if (window.__spearVoice) return; window.__spearVoice = true;
   var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   var PAGE = /report\.html/.test(location.pathname) ? 'report' : /brief\.html/.test(location.pathname) ? 'brief'
-    : /brand\.html/.test(location.pathname) ? 'brand' : /ops\.html/.test(location.pathname) ? 'ops' : 'home';
+    : /brand\.html/.test(location.pathname) ? 'brand' : /ops\.html/.test(location.pathname) ? 'ops'
+    : /history\.html/.test(location.pathname) ? 'history' : /licenses\.html/.test(location.pathname) ? 'licenses'
+    : /slurs\.html/.test(location.pathname) ? 'slurs' : /agents\.html/.test(location.pathname) ? 'agents' : 'home';
   var css = '#svBtn{position:fixed;right:18px;bottom:18px;z-index:9999;width:78px;height:78px;border-radius:50%;border:4px solid #fff;' +
     'background:#1f4fb3;color:#fff;font:700 13px/1.1 system-ui,sans-serif;box-shadow:0 6px 22px rgba(15,42,92,.35);cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px}' +
     '#svBtn .i{font-size:30px;line-height:1}#svBtn.on{background:#d23c3c;animation:svp 1.1s ease-in-out infinite}@keyframes svp{50%{box-shadow:0 0 0 14px rgba(210,60,60,.18)}}' +
@@ -73,10 +75,10 @@
     } catch (e) { finish(); }
   }
   function speak(t, done) {
-    hush(); var my = spk, list = chunksOf(t), ended = false;
-    function finish() { if (ended || my !== spk) return; ended = true; talking = false; talkEnd = Date.now(); if (done) done(); }
+    hush(); var my = spk, list = chunksOf(t), ended = false, guard = null;
+    function finish() { if (ended || my !== spk) return; ended = true; clearTimeout(guard); talking = false; talkEnd = Date.now(); if (done) done(); }
     if (!list.length) return finish();
-    talking = true; lastSaid = letters(t);
+    talking = true; lastSaid = letters(t); guard = setTimeout(finish, 6000 + String(t).length * 110);
     var ready = list.map(function (c) { var p = clip(c); p.catch(function () {}); return p; });
     (function next(i) {
       if (my !== spk) return; if (i >= list.length) return finish();
@@ -147,12 +149,13 @@
       '“Read the verdict”', '“Copy for Meta”', '“Download the PDF”'],
     brand: ['“Brands spotted”', '“Upload examples” (then tap the box to pick the video)'],
     all: ['Start with “Hey Lisa, can you …” — e.g. “Hey Lisa, can you open the next case”', '“Hey Lisa, how many cases do I have in the queue?”', '“Hey Lisa, how many Meta case files do I have?” / “…open my Meta files” / “…Meta Excel file”', '“Hey Lisa, can you snip the image from my screen” — takes the page you connected (Facebook, e-mail…) and sends it to SPEAR',
-      '“Hey Lisa, turn on the autoscrape” / “…turn off the autoscrape” — open-source scraping', '“Hey Lisa, change your voice” — three voices to choose from', '“Hey Lisa, hands free” — I keep listening, no tapping; “Hey Lisa, stop listening” turns it off',
+      '“Hey Lisa, turn on the autoscrape” / “…turn off the autoscrape” — open-source scraping', '“Hey Lisa, open upload history” — any page in the left menu, by name', '“Hey Lisa, press …” — any button on the page, by its name', '“Hey Lisa, what can I do here?”', '“Hey Lisa, scroll down” / “go back” / “search for …”',
+      '“Hey Lisa, change your voice” — three voices to choose from', '“Hey Lisa, hands free” — I keep listening, no tapping; “Hey Lisa, stop listening” turns it off',
       '“Teach … means …” — e.g. “teach blues means fentanyl pills”', '“Type …” — types into the box you tapped', '“Go to brand safety” / “Go to the review queue”', '“Stop” — stops reading', '“Help”']
   };
   function help() { var l = (HELP[PAGE] || []).concat(HELP.all);
     show('<div class="h">Things you can say</div><ul>' + l.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>');
-    speak('Tap the microphone and say what you want. For example, next case, confirm, or correction followed by what SPEAR missed.'); }
+    speak('Start with Hey Lisa. You can say: open, and any page name. Press, and any button name. Scroll down. Search for a word. Or ask, what can I do here.'); }
 
   /* ---- what was said -> what to do ---- */
   function handle(raw, free) {
@@ -186,9 +189,9 @@
     if (/^(who are you|what'?s your name|what is your name)\b/.test(s)) return say('ok', 'I am Lisa, your SPEAR assistant. Say Hey Lisa, help, to hear what I can do.');
     if (/^(help|what can i say|commands)\b/.test(s)) return help();
     /* Meta case files: "Hey Lisa, how many Meta case files do I have?", "...open my Meta files", "...Meta Excel" */
-    if (/\b(meta|facebook|face book|instagram|threads|whatsapp|messenger)\b/.test(s)) {
+    if (/\b(meta|facebook|face book|instagram|threads|whatsapp|messenger)\b/.test(s) && !/\breported\b/.test(s)) {
       if (/\b(excel|spreadsheet|sheet|download|export|print)\b/.test(s)) return goSoon('history.html?xls=meta', 'Opening your Meta files for Excel. Pick the month, then click Download Excel file.');
-      if (/\b(open|show|go to|pull up|bring up|see|look at|take me|list)\b/.test(s) && !/\bhow many\b/.test(s)) return goSoon('ops.html#meta', 'Opening your Meta case files.');
+      if (/\b(open|show|go to|pull up|bring up|see|look at|take me|list)\b/.test(s) && !/\bhow many\b/.test(s)) return goTo('ops.html#meta', 'your Meta case files');
       return metaReport();
     }
     /* "Hey Lisa, how many cases do I have in the queue?" — she counts them and tells him */
@@ -198,9 +201,18 @@
     var m;
     if ((m = t.match(/^\s*teach(?: spear)?(?: that)?(?: the)?(?: code| term| emoji)?\s+(.+?)\s+(?:means|is|stands for)\s+(.+)$/i))) return teach(m[1].replace(/^["“]|["”]$/g, ''), m[2]);
     if ((m = t.match(/^\s*type\s+(.+)$/i))) { if (!insertText(m[1])) say('bad', 'Tap the box you want me to type into first, then say “type” and your words.'); return; }
-    if (/^(go to|open) (the )?brand/.test(s)) return location.href = 'brand.html';
-    if (/^(go to|open) (the )?(review queue|queue|home|cases|main page)/.test(s)) return location.href = 'index.html';
-    if (/^(go to|open) (the )?operation/.test(s)) return location.href = 'ops.html';
+    /* go anywhere: "Hey Lisa, open upload history", "...take me to takedowns", "...go to the review queue" */
+    if ((m = s.match(/^(?:go to|go back to|open|show me|show|take me to|bring up|pull up|switch to|navigate to|i want to see|i want|let me see|back to)\s+(?:the |my |a )?(.+)$/))) {
+      for (var ni = 0; ni < NAV.length; ni++) if (NAV[ni][0].test(m[1])) return goTo(NAV[ni][1], NAV[ni][2]);
+    }
+    if (/^(go back|back|previous page|go to the last page)$/.test(s)) { say('ok', 'Going back.', false); return history.back(); }
+    if (/^(refresh|reload)( the| this)?( page)?$/.test(s)) { say('ok', 'Refreshing the page.', false); return location.reload(); }
+    if (/^(where am i|what page (is this|am i on)|which page (is this|am i on))$/.test(s)) return say('ok', 'You are on ' + pageName() + '.');
+    if ((m = s.match(/^(?:scroll|page|move|go)\s+(up|down)( a lot| more)?$/))) { window.scrollBy({ top: (m[1] === 'down' ? 1 : -1) * window.innerHeight * (m[2] ? 1.6 : 0.8), behavior: 'smooth' }); return say('ok', 'Scrolling ' + m[1] + '.', false); }
+    if ((m = s.match(/^(?:scroll |go |jump |back )?(?:to )?(?:the )?(top|bottom)(?: of the page)?$/))) { window.scrollTo({ top: m[1] === 'top' ? 0 : document.documentElement.scrollHeight, behavior: 'smooth' }); return say('ok', 'Going to the ' + m[1] + '.', false); }
+    if ((m = t.match(/^\s*(?:search for|search|find|look up|look for)\s+(.+)$/i))) return searchFor(m[1].replace(/[.?!]+$/, ''));
+    if (/^(what can i (do|say|press|click)( here| on this page)?|what'?s on (this|the) page|what are my (options|choices)|read (me )?the buttons|what buttons (are there|do i have))$/.test(s)) return listControls();
+    if (/^(close|close it|close that|close this|never mind|nevermind)$/.test(s)) { closeThing(); return say('ok', 'Closed.', false); }
 
     if (PAGE === 'home') {
       if (/^(next|open the next|open next|show me the next)( case)?\b/.test(s)) return openCase(pendingCases()[0]);
@@ -232,10 +244,13 @@
       if (/brands? spotted/.test(s)) { var e1 = document.querySelector('[data-id="__spotted"]'); if (e1) e1.click(); return say('ok', 'Showing brands spotted.', false); }
       if (/upload|teach spear|examples/.test(s)) { var e2 = document.querySelector('[data-id="__teach"]'); if (e2) e2.click(); return say('ok', 'Tap the blue box to choose the video or picture.'); }
     }
+    if ((m = s.match(/^(?:click on|click|press|tap|push|hit|select|choose|pick|check|tick|use|open|show me|show|go to|start|run)\s+(?:the |that |my )?(.+?)(?: button| link| tab| box| option)?$/))) { if (pressByName(m[1], 0.75)) return; }
+    if (PAGE !== 'home' && PAGE !== 'report' && /^(read|read it|read this|read the page|read it to me|read this page)$/.test(s)) return readPage();
+    if (pressByName(s, 1)) return;                       /* he just said the name of a button */
     if (free && !addressed) return;
     if (!free && insertText(t)) return;
     /* not sure what he wants: SPEAR asks him back and listens for the answer (no need to say "Hey Lisa" again) */
-    clarify('Sorry, I am not sure what you want. I heard: ' + t + '. Do you want me to snip the image, open the next case, or something else? You can answer without saying Hey Lisa, or say help.');
+    clarify('Sorry, I am not sure what you want. I heard: ' + t + '. You can name a page to open, or a button to press. Or ask, what can I do here. You can answer without saying Hey Lisa.');
   }
 
   function nextVoice() { var i = (LVOICES.indexOf(lisaVoice()) + 1) % LVOICES.length; try { localStorage.setItem('spear_lisa_voice', LVOICES[i]); } catch (e) {}
@@ -303,7 +318,125 @@
       say('ok', t);
     });
   }
-  function goSoon(url, text) { say('ok', text); setTimeout(function () { location.href = url; }, 2600); }
+  /* she says where she is going, then goes (as soon as she has finished speaking) */
+  function goSoon(url, text) { var went = false; function leave() { if (went) return; went = true; location.href = url; }
+    show('<div class="h">Lisa</div><div class="ok">' + esc(text) + '</div>'); speak(text, function () { setTimeout(leave, 250); }); setTimeout(leave, 7000); }
+
+  try { var realOpen = window.open; window.open = function (u) { var w = null; try { w = realOpen.apply(window, arguments); } catch (e) {}
+    if (!w && typeof u === 'string' && u && !/^(about:|javascript:)/i.test(u)) { try { location.href = u; } catch (e) {} } return w; }; } catch (e) {}
+
+  /* ---- every page in the left-hand menu, by name ---- */
+  var NAV = [
+    [/\b(capture|upload box|analy[sz]e)\b/, 'index.html#capture', 'Capture and analyze'],
+    [/\b(ai|a i) chat\b/, 'index.html#tab=ai', 'the AI chat'],
+    [/\b(codebook|code book)\b/, 'index.html#tab=cb', 'the codebook'],
+    [/\blibrary\b/, 'index.html#tab=lib', 'the library'],
+    [/\b(active )?hunt\b/, 'index.html#tab=hunt', 'Active Hunt'],
+    [/\blog\b/, 'index.html#tab=log', 'the log'],
+    [/\b(upload )?(new )?slurs?\b/, 'slurs.html', 'Upload new slurs'],
+    [/\b(upload )?history\b/, 'history.html', 'Upload history'],
+    [/\b(review queue|queue|home|main page|agent analysis|front page|first page)\b/, 'index.html', 'the review queue'],
+    [/\bexecutive\b/, 'ops.html#exec', 'the Executive view'],
+    [/\b(all )?open cases\b/, 'ops.html#all', 'All open cases'],
+    [/\bapproved\b/, 'ops.html#approved', 'Human approved'],
+    [/\bspecialist\b/, 'ops.html#specialist', 'the Specialist queue'],
+    [/\breported\b/, 'ops.html#reported', 'Reported to Meta'],
+    [/\btake ?downs?\b/, 'ops.html#takedown', 'Takedowns'],
+    [/\barchived?\b/, 'ops.html#archive', 'the Archive'],
+    [/\bcosts?\b/, 'ops.html#cost', 'Cost analysis'],
+    [/\bconsole\b/, 'ops.html#console', 'the Agent console'],
+    [/\bmemory\b/, 'ops.html#memory', 'Agent memory'],
+    [/\b(agent )?crew\b/, 'agents.html', 'the Agent crew'],
+    [/\b(customers?|licen[sc]es?|licensing)\b/, 'licenses.html', 'Customers and licenses'],
+    [/\btrends?( watch)?\b/, 'trends.html', 'Trends Watch'],
+    [/\bbrand( safety)?\b/, 'brand.html', 'Brand safety'],
+    [/\b(operational|operations?|dashboard)\b/, 'ops.html#ops', 'the Operational view']
+  ];
+  function pageName() { return String(document.title || 'this page').replace(/project spear|gipec ai.?/ig, '').replace(/[\u2014|\-:]+/g, ' ').replace(/\s+/g, ' ').trim() || 'the review queue'; }
+  function goTo(url, label) {
+    var file = url.split('#')[0], hash = url.split('#')[1] || '', here = location.pathname.split('/').pop() || 'index.html';
+    if (file === here) {
+      if (PAGE === 'ops' && hash && typeof window.go === 'function') { try { window.go(hash); } catch (e) {} }
+      else if (hash) { location.hash = '#' + hash; } else { window.scrollTo({ top: 0, behavior: 'smooth' }); }
+      return say('ok', 'Here you go: ' + label + '.');
+    }
+    goSoon(url, url === 'trends.html' ? 'Opening Trends Watch. That is the public page, so I cannot hear you there. Use the back button to come back.' : 'Opening ' + label + '.');
+  }
+
+  /* ---- do it for him: find a button, link, tab or choice on this page by its name and press it ---- */
+  var STOPW = { the: 1, a: 1, an: 1, to: 1, on: 1, 'for': 1, me: 1, my: 1, please: 1, button: 1, link: 1, tab: 1, of: 1, and: 1, 'in': 1, it: 1, that: 1, 'this': 1 };
+  var RISKY = /\b(delete|remove|clear|erase|reset|report|escalate|confirm|dismiss|approve|reject|send|submit|revoke|suspend|cancel|done|archive|pay|sign out|log out|restore|put back)\b/;
+  function wordsOf(x) { return letters(x).split(' ').filter(function (w) { return w && !STOPW[w]; }); }
+  function seen(el) { try { if (el.disabled) return false; var r = el.getBoundingClientRect(); if (r.width < 2 || r.height < 2) return false; var cs = getComputedStyle(el); return cs.visibility !== 'hidden' && cs.display !== 'none'; } catch (e) { return false; } }
+  function nameOf(el) { return String(el.getAttribute('aria-label') || el.innerText || el.value || el.title || el.textContent || '').replace(/[^\w\s&'\u2019.,:()\/+%-]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80); }
+  function controls() {
+    var out = [], els = document.querySelectorAll('button, a[href], [role="button"], input[type="button"], input[type="submit"], summary, label, .chip, [onclick]');
+    for (var i = 0; i < els.length && out.length < 600; i++) { var el = els[i];
+      if (el.closest('#svPanel, #svBtn, #svHands') || !seen(el)) continue;
+      if (el.tagName === 'LABEL' && !el.querySelector('input[type="checkbox"], input[type="radio"]')) continue;
+      var nm = nameOf(el); if (nm) out.push({ el: el, name: nm, w: wordsOf(nm) }); }
+    var sels = document.querySelectorAll('select');
+    for (var j = 0; j < sels.length; j++) { if (!seen(sels[j])) continue;
+      for (var o = 0; o < sels[j].options.length; o++) { var op = sels[j].options[o], on2 = String(op.text || '').trim(); if (on2) out.push({ el: sels[j], opt: op, name: on2, w: wordsOf(on2) }); } }
+    return out;
+  }
+  function same(a, b) { return a === b || (a.length >= 4 && b.length >= 4 && (a.indexOf(b) === 0 || b.indexOf(a) === 0)); }
+  function matchControls(phrase) {
+    var pw = wordsOf(phrase); if (!pw.length) return [];
+    return controls().map(function (c) {
+      var hit = pw.filter(function (p) { return c.w.some(function (l) { return same(l, p); }); }).length;
+      c.score = hit / pw.length; c.extra = Math.max(0, c.w.length - hit); return c;
+    }).filter(function (c) { return c.score > 0; }).sort(function (x, y) { return (y.score - x.score) || (x.extra - y.extra); });
+  }
+  function doPress(c) {
+    try { c.el.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (e) {}
+    try { var old = c.el.style.outline; c.el.style.outline = '4px solid #ffd400'; setTimeout(function () { c.el.style.outline = old; }, 1500); } catch (e) {}
+    if (c.opt) { c.el.value = c.opt.value; c.el.dispatchEvent(new Event('input', { bubbles: true })); c.el.dispatchEvent(new Event('change', { bubbles: true })); return say('ok', 'I chose ' + c.name + '.'); }
+    if (c.el.matches && c.el.matches('input[type="file"], label[for]') && /file|upload|choose/i.test(c.name)) return say('bad', 'The browser only lets you choose a file yourself. Please click ' + c.name + '.');
+    var active = false; try { active = !!(navigator.userActivation && navigator.userActivation.isActive); } catch (e) {}
+    var oc = String((c.el.getAttribute && c.el.getAttribute('onclick')) || '');
+    if (!active && c.el.tagName !== 'A' && (c.el.matches('input[type="file"]') || (c.el.tagName === 'LABEL' && c.el.querySelector('input[type="file"]')) || /File\b.*\.click\(\)|\.click\(\)/.test(oc) || /\b(upload|browse|attach|choose (a )?file)\b/i.test(c.name)))
+      return say('bad', 'The browser only lets you do that one with a click. I have highlighted it for you: ' + c.name + '.');
+    if (c.el.tagName === 'A' && c.el.target === '_blank' && c.el.href && !c.el.hasAttribute('download')) return goSoon(c.el.href, 'Opening ' + c.name + '.');
+    setTimeout(function () { try { c.el.click(); } catch (e) {} }, 250);
+    say('ok', 'Okay. ' + c.name + '.');
+  }
+  function pressByName(phrase, need) {
+    var list = matchControls(phrase); if (!list.length || list[0].score < need) return false;
+    if (need >= 1 && (wordsOf(phrase).length < 2 || list[0].extra > 2)) return false;      /* a bare word is not enough to press something */
+    var top = list.filter(function (c) { return c.score === list[0].score && c.extra === list[0].extra; }), names = [];
+    top.forEach(function (c) { if (names.indexOf(c.name) < 0) names.push(c.name); });
+    if (names.length > 1) { clarify('I found ' + names.length + ' that sound like that: ' + names.slice(0, 4).join('. Or, ') + '. Which one?', function (a) { return pressByName(a, 0.75); }); return true; }
+    var c = top[0];
+    if (RISKY.test(letters(c.name))) { ask('Do you want me to press \u201c' + c.name + '\u201d?', function () { doPress(c); }, 'press ' + c.name); return true; }
+    doPress(c); return true;
+  }
+  function listControls() {
+    var names = []; controls().forEach(function (c) { if (c.opt || (c.el.closest && c.el.closest('#spside'))) return; var n = c.name.replace(/[^\w\s&'-]/g, ' ').replace(/\s+/g, ' ').trim(); if (n && n.length < 40 && names.indexOf(n) < 0) names.push(n); });
+    if (!names.length) return say('ok', 'I do not see any buttons on ' + pageName() + '. Say, Hey Lisa, open, and a page name.');
+    say('ok', 'You are on ' + pageName() + '. You can press: ' + names.slice(0, 10).join(', ') + '. Say, Hey Lisa, press, and the name. Or say, open, and a page name.');
+  }
+  function searchFor(q) {
+    var boxes = document.querySelectorAll('input[type="search"], input[placeholder*="earch"]'), box = null;
+    for (var i = 0; i < boxes.length; i++) if (seen(boxes[i])) { box = boxes[i]; break; }
+    if (!box) return goSoon('history.html?find=' + encodeURIComponent(q), 'Opening Upload history to search for ' + q + '.');
+    try { box.focus(); } catch (e) {} box.value = q; box.dispatchEvent(new Event('input', { bubbles: true })); box.dispatchEvent(new Event('change', { bubbles: true }));
+    try { box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); box.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', bubbles: true })); } catch (e) {}
+    say('ok', 'Searching for ' + q + '.');
+  }
+  function readPage() {
+    var sel = ''; try { sel = String(window.getSelection() || ''); } catch (e) {}
+    var main = document.querySelector('main, .main, #main, .wrap, .content') || document.body, txt = sel || (main.innerText || '');
+    say('ok', (txt.replace(/\s+/g, ' ').trim().slice(0, 700)) || 'There is nothing to read on this page.');
+  }
+  function closeThing() {
+    try { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); } catch (e) {}
+    try { pan.classList.remove('show'); pending = null; } catch (e) {}
+  }
+  /* a menu link such as Takedowns or Cost analysis opened from another page: show that view (the page falls back to the first view otherwise) */
+  try { if (PAGE === 'ops' && window.__spearHash) { var wantV = String(window.__spearHash).slice(1); if (wantV && typeof window.go === 'function') setTimeout(function () { try { if ((location.hash || '').slice(1) !== wantV) window.go(wantV); } catch (e) {} }, 400); } } catch (e) {}
+  /* a search that started on another page: "Hey Lisa, search for ..." */
+  try { var fq = new URLSearchParams(location.search).get('find'); if (fq && PAGE === 'history') setTimeout(function () { var b = document.querySelector('input[type="search"]'); if (b) { b.value = fq; b.dispatchEvent(new Event('input', { bubbles: true })); } }, 1200); } catch (e) {}
 
   /* ---- "snip": takes the page Eric connected with the yellow Snip button ---- */
   function snipCmd() {
