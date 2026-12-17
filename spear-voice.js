@@ -28,7 +28,9 @@
 
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
   function show(html) { pan.innerHTML = '<button class="x" type="button" aria-label="Close">×</button>' + html; pan.classList.add('show'); pan.querySelector('.x').onclick = function () { pan.classList.remove('show'); pending = null; }; }
-  function speak(t, done) { try { if (!window.speechSynthesis) { if (done) done(); return; } speechSynthesis.cancel(); var u = new SpeechSynthesisUtterance(String(t).slice(0, 900)); u.rate = 0.95; if (done) { u.onend = done; u.onerror = done; } speechSynthesis.speak(u); } catch (e) { if (done) done(); } }
+  var talking = false, talkEnd = 0;
+  function speak(t, done) { try { if (!window.speechSynthesis) { if (done) done(); return; } speechSynthesis.cancel(); var u = new SpeechSynthesisUtterance(String(t).slice(0, 900)); u.rate = 0.95;
+    u.onstart = function () { talking = true; }; u.onend = u.onerror = function () { talking = false; talkEnd = Date.now(); if (done) done(); }; talking = true; speechSynthesis.speak(u); } catch (e) { talking = false; if (done) done(); } }
   function say(kind, text, talk) { show('<div class="h">SPEAR</div><div class="' + kind + '">' + esc(text) + '</div>'); if (talk !== false) speak(text); }
   function log(entry) { try { var l = JSON.parse(localStorage.getItem('spear_voice_log') || '[]'); l.push(Object.assign({ at: new Date().toISOString(), page: PAGE }, entry)); localStorage.setItem('spear_voice_log', JSON.stringify(l.slice(-300))); } catch (e) {} }
 
@@ -84,20 +86,45 @@
     report: ['“Correction …” or “You missed …” — rewrites the dossier with your correction', '“Report for law enforcement”, “…for Meta”, “…for another platform”',
       '“Read the verdict”', '“Copy for Meta”', '“Download the PDF”'],
     brand: ['“Brands spotted”', '“Upload examples” (then tap the box to pick the video)'],
-    all: ['“Teach … means …” — e.g. “teach blues means fentanyl pills”', '“Type …” — types into the box you tapped', '“Go to brand safety” / “Go to the review queue”', '“Stop” — stops reading', '“Help”']
+    all: ['Start with “Hey Eric, can you …” — e.g. “Hey Eric, can you open the next case”', '“Hey Eric, how many cases do I have in the queue?”', '“Hey Eric, can you snip the image from my screen” — takes the page you connected (Facebook, e-mail…) and sends it to SPEAR',
+      '“Hey Eric, turn on the autoscrape” / “…turn off the autoscrape” — open-source scraping', '“Hey Eric, hands free” — I keep listening, no tapping; “Hey Eric, stop listening” turns it off',
+      '“Teach … means …” — e.g. “teach blues means fentanyl pills”', '“Type …” — types into the box you tapped', '“Go to brand safety” / “Go to the review queue”', '“Stop” — stops reading', '“Help”']
   };
   function help() { var l = (HELP[PAGE] || []).concat(HELP.all);
     show('<div class="h">Things you can say</div><ul>' + l.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>');
     speak('Tap the microphone and say what you want. For example, next case, confirm, or correction followed by what SPEAR missed.'); }
 
   /* ---- what was said -> what to do ---- */
-  function handle(raw) {
+  function handle(raw, free) {
     var t = String(raw || '').trim(), s = t.toLowerCase().replace(/[.,!?]+$/g, '').replace(/\s+/g, ' ');
-    if (!s) return;
-    log({ heard: t });
+    /* Wake words: "Hey Eric, ..." so SPEAR knows he is talking to it. With hands-free on, SPEAR only acts on
+       sentences that start with them (and on yes / no or an answer right after it asks him something), so room
+       talk and the TV are ignored. Polite words are dropped: "Hey Eric, can you open the next case please". */
+    var wake = /^(hey|hay|hi|a|ok|okay)[,]?\s*(eric|erik|erick|aric|derek)\b[,:.]?\s*/i, addressed = wake.test(s);
+    if (addressed) { s = s.replace(wake, ''); t = t.replace(wake, '');
+      var polite = /^(can you|could you|would you|will you|can u|please|go ahead and)[,]?\s+/i;
+      for (var k = 0; k < 3; k++) { s = s.replace(polite, ''); t = t.replace(polite, ''); }
+      s = s.replace(/,?\s*(please|for me|thank you|thanks)$/i, ''); }
+    if (!s) { if (addressed) say('ok', 'I am listening. Say what you want, or say help.'); return; }
+    var following = Date.now() < followUntil;                 /* SPEAR just asked him something */
+    if (free && !addressed && !pending && !following) return;
+    log({ heard: t, handsFree: !!free });
+    if (following && followFn && !pending) { var fn = followFn; followFn = null; followUntil = 0; if (fn(s, t) !== false) return; }
+    followUntil = 0;
     if (pending) { if (/^(yes|yeah|yep|yes please|confirm|confirmed|do it|go ahead|correct|ok|okay)$/.test(s)) return yes(); if (/^(no|nope|cancel|stop|wait|don't|do not|no thanks)\b/.test(s)) return no();
-      return say('bad', 'Please say just \u201cyes\u201d or \u201cno\u201d, or tap a button.'); }
+      return say('bad', 'Please say just \u201cyes\u201d or \u201cno\u201d, or tap a button.', !free); }
+    if (/\b(snip|snap it|screenshot|screen shot|capture (it|this|that|the (page|screen|image|picture|post)))\b/.test(s)) return snipCmd();
+    if (/\b(auto ?scrap(e|ing|er)?|auto ?pull|open[ -]?source scrap(e|ing)?|scraping|scraper)\b/.test(s)) {
+      var want = /\b(off|stop|disable|turn it off)\b/.test(s) ? false : /\b(on|start|enable|turn it on)\b/.test(s) ? true : null;
+      if (want === null) return clarify('Do you want the open-source scraping on, or off?', function (a) {
+        if (/\b(on|yes|start|turn it on)\b/.test(a)) { autoScrape(true); return; } if (/\b(off|no|stop|turn it off)\b/.test(a)) { autoScrape(false); return; } return false; });
+      return autoScrape(want); }
+    if (/^(hands free|hands-free|keep listening|always listen|listen all the time)\b/.test(s)) return setHands(true);
+    if (/^(stop listening|hands free off|hands-free off|turn off (the )?(microphone|mic)|go to sleep)\b/.test(s)) return setHands(false);
     if (/^(help|what can i say|commands)\b/.test(s)) return help();
+    /* "Eric, how many cases do I have in the queue?" — SPEAR counts them and tells him */
+    if ((/\b(how many|how much|number of|count|what'?s left|anything left|what do i have)\b/.test(s) && /\b(cases?|queue|left|waiting|pending|to do|review|work)\b/.test(s)) ||
+        /^(what'?s|what is) (in|on) (my|the) queue/.test(s)) return queueReport();
     if (/^(stop|be quiet|quiet|stop reading)\b/.test(s)) { try { speechSynthesis.cancel(); } catch (e) {} return say('ok', 'Stopped.', false); }
     var m;
     if ((m = t.match(/^\s*teach(?: spear)?(?: that)?(?: the)?(?: code| term| emoji)?\s+(.+?)\s+(?:means|is|stands for)\s+(.+)$/i))) return teach(m[1].replace(/^["“]|["”]$/g, ''), m[2]);
@@ -136,8 +163,57 @@
       if (/brands? spotted/.test(s)) { var e1 = document.querySelector('[data-id="__spotted"]'); if (e1) e1.click(); return say('ok', 'Showing brands spotted.', false); }
       if (/upload|teach spear|examples/.test(s)) { var e2 = document.querySelector('[data-id="__teach"]'); if (e2) e2.click(); return say('ok', 'Tap the blue box to choose the video or picture.'); }
     }
-    if (insertText(t)) return;
-    say('bad', 'I heard “' + t + '” but I am not sure what to do. Say “help” to hear what you can say.');
+    if (free && !addressed) return;
+    if (!free && insertText(t)) return;
+    /* not sure what he wants: SPEAR asks him back and listens for the answer (no need to say "Eric" again) */
+    clarify('Sorry, I am not sure what you want. I heard: ' + t + '. Do you want me to snip the image, open the next case, or something else? You can answer without saying Hey Eric, or say help.');
+  }
+
+  /* ---- talking back: SPEAR asks a question out loud, then listens for the answer for 20 seconds ---- */
+  var followUntil = 0, followFn = null;
+  function clarify(question, fn) {
+    followFn = fn || null; followUntil = 0;
+    show('<div class="h">SPEAR asks</div><div class="ask">' + esc(question) + '</div><div style="font-size:13px;color:#5b6678;margin-top:6px">Just answer out loud.</div>');
+    speak(question, function () { followUntil = Date.now() + 20000; setTimeout(function () { if (!on && !(hands && hrec)) listen(true); }, 300); });
+  }
+
+  /* ---- "Eric, turn on the autoscrap": the open-source scraping switch on the review queue ---- */
+  function autoScrape(want) {
+    var cur; try { cur = (typeof AUTO_PULL !== 'undefined') ? AUTO_PULL : null; } catch (e) { cur = null; }
+    if (cur === null || typeof window.toggleAutoPull !== 'function') return say('bad', 'Open-source scraping is on the review queue page. Say “Hey Eric, go to the review queue” first.');
+    if (want === null) return say('ok', 'Open-source scraping is ' + (cur ? 'on' : 'off') + '. Say “Hey Eric, turn ' + (cur ? 'off' : 'on') + ' the autoscrape” to change it.');
+    if (cur !== want) window.toggleAutoPull();
+    say('ok', want ? 'Open-source scraping is on. Every picture you send will also be searched on public sites.' : 'Open-source scraping is off.');
+  }
+
+  /* ---- queue count, read out loud (same numbers as the boxes at the top of the review queue) ---- */
+  function queueReport() {
+    function tell(list) {
+      var open = list.filter(function (i) { return i && !i.archived; });
+      var waiting = open.filter(function (i) { return (i.status || 'Pending') === 'Pending'; });
+      var crit = waiting.filter(function (i) { return i.tier === 'CRITICAL'; }).length, high = waiting.filter(function (i) { return i.tier === 'HIGH'; }).length;
+      var done = open.length - waiting.length, today = new Date().toISOString().slice(0, 10);
+      var added = open.filter(function (i) { return String(i.captured || '').slice(0, 10) === today; }).length;
+      var t = waiting.length ? 'You have ' + waiting.length + ' case' + (waiting.length === 1 ? '' : 's') + ' waiting for review' +
+        ((crit || high) ? ': ' + [crit ? crit + ' critical' : '', high ? high + ' high risk' : ''].filter(Boolean).join(' and ') + '.' : '.') : 'Your queue is clear. Nothing is waiting for review.';
+      if (done) t += ' You have already reviewed ' + done + '.';
+      if (added) t += ' ' + added + ' came in today.';
+      if (waiting.length) t += ' Say: Hey Eric, next case, to start.';
+      say('ok', t);
+    }
+    var L = itemsList(); if (PAGE === 'home' && L.length) return tell(L);
+    fetch(api() + '/api/cases?tenant=gipec', { headers: { 'X-Spear-Key': localStorage.getItem('spear_key') || '' } })
+      .then(function (r) { return r.json(); })
+      .then(function (j) { tell((j.cases || []).filter(function (c) { return !c.deleted; }).map(function (c) { return c.data || {}; })); })
+      .catch(function () { say('bad', 'I could not reach the server to count your cases. Try again in a minute.'); });
+  }
+
+  /* ---- "snip": takes the page Eric connected with the yellow Snip button ---- */
+  function snipCmd() {
+    var S = window.spearSnip;
+    if (S && S.quick && S.quick()) return say('ok', 'Snipped. SPEAR is checking it.');
+    if (S) return say('bad', 'First tap the yellow Snip button once and pick your Facebook or e-mail page. After that, just say: Hey Eric, snip the image.');
+    return say('bad', 'Snip works on the review queue page. Say “Hey Eric, go to the review queue” first.');
   }
 
   /* ---- the microphone ---- */
@@ -145,6 +221,7 @@
   function listen(auto) {
     if (!SR) { show('<div class="h">Voice is not available in this browser</div><div class="bad">Use Chrome, Edge or Safari for voice control.</div>'); return; }
     if (on) { try { rec.stop(); } catch (e) {} return; }
+    if (hands && hrec) return;
     rec = new SR(); rec.lang = 'en-US'; rec.interimResults = true; rec.continuous = false; rec.maxAlternatives = 1;
     var finalText = '';
     rec.onstart = function () { on = true; btn.classList.add('on'); btn.innerHTML = '<span class="i">🎤</span>Listening'; if (!pending) show('<div class="h">Listening…</div><div class="heard">Say what you want SPEAR to do.</div>'); };
@@ -154,6 +231,42 @@
     rec.onend = function () { on = false; btn.classList.remove('on'); btn.innerHTML = '<span class="i">🎤</span>Talk'; if (finalText) handle(finalText); };
     try { if (window.speechSynthesis) speechSynthesis.cancel(); rec.start(); } catch (e) { on = false; }
   }
-  btn.onclick = function () { listen(false); };
-  window.spearVoice = { handle: handle, listen: listen, help: help };
+  /* ---- hands-free: keeps listening so Eric never has to tap; turned on once, remembered on every page ---- */
+  var hands = false, hrec = null, paused = false;
+  try { hands = localStorage.getItem('spear_hands_free') === '1'; } catch (e) {}
+  var hb = document.createElement('button'); hb.id = 'svHands'; hb.type = 'button';
+  hb.style.cssText = 'position:fixed;right:194px;bottom:30px;z-index:9999;border:3px solid #fff;border-radius:999px;padding:12px 16px;font:800 15px system-ui,sans-serif;cursor:pointer;box-shadow:0 6px 18px rgba(0,0,0,.25)';
+  hb.onclick = function () { setHands(!hands); };
+  function mountHb() { if (!document.body) return setTimeout(mountHb, 50); document.body.appendChild(hb); paintHands(); }
+  mountHb();
+  function paintHands() {
+    hb.textContent = hands ? '👂 Hands-free ON — say “Hey Eric, …”' : '👂 Hands-free OFF'; hb.style.background = hands ? '#1f9d55' : '#64748b'; hb.style.color = '#fff';
+    hb.title = hands ? 'SPEAR is listening. Click to turn off.' : 'Click so SPEAR keeps listening and you do not have to tap';
+    if (!on) btn.innerHTML = hands ? '<span class="i">👂</span>Listening' : '<span class="i">🎤</span>Talk';
+    btn.style.background = hands ? '#1f9d55' : '';
+  }
+  function setHands(v, quiet) {
+    hands = !!v; try { localStorage.setItem('spear_hands_free', hands ? '1' : '0'); } catch (e) {}
+    paintHands();
+    if (hands) { if (on && rec) { try { rec.stop(); } catch (e) {} } handsLoop();
+      if (!quiet) say('ok', 'Hands-free is on. Start with Hey Eric. For example: Hey Eric, can you open the next case. Or: Hey Eric, can you snip the image from my screen. Say Hey Eric, stop listening, to turn it off.'); }
+    else { try { if (hrec) hrec.stop(); } catch (e) {} hrec = null; if (!quiet) say('ok', 'Hands-free is off. Tap Talk when you want me.'); }
+  }
+  function handsLoop() {
+    if (!hands || paused || !SR || hrec || on) return;
+    var r = new SR(); r.lang = 'en-US'; r.continuous = true; r.interimResults = false; r.maxAlternatives = 1; hrec = r;
+    r.onresult = function (e) { for (var i = e.resultIndex; i < e.results.length; i++) { if (!e.results[i].isFinal) continue;
+      if (talking || Date.now() - talkEnd < 1200) continue;          /* never act on SPEAR's own voice */
+      handle(e.results[i][0].transcript, true); } };
+    r.onerror = function (e) { if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { hands = false; paintHands();
+      say('bad', 'The microphone is blocked. Allow the microphone for this site, then turn hands-free on again.', false); } };
+    r.onend = function () { hrec = null; if (hands && !paused) setTimeout(handsLoop, 400); };
+    try { r.start(); } catch (e) { hrec = null; }
+  }
+  /* the floating Snip box takes the microphone while it is open, then gives it back */
+  function pause(v) { paused = !!v; if (paused) { try { if (hrec) hrec.stop(); } catch (e) {} hrec = null; } else handsLoop(); }
+  btn.onclick = function () { if (hands) return say('ok', 'I am already listening. Just say what you want, or say help.'); listen(false); };
+  if (hands) setTimeout(handsLoop, 800);
+  window.spearVoice = { handle: handle, listen: listen, help: help, setHands: setHands, pause: pause, handsFree: function () { return hands; },
+    busy: function () { return talking || Date.now() - talkEnd < 1200; } };
 })();
