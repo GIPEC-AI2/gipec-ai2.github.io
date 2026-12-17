@@ -4453,8 +4453,13 @@ function itemsSave(){
     const slim=items.slice(0,ITEMS_MAX).map(i=>{const {thumb,...rest}=i;return rest});
     localStorage.setItem(ITEMS_KEY,JSON.stringify(slim));
   }catch(e){
-    try{localStorage.setItem(ITEMS_KEY,JSON.stringify(items.slice(0,120).map(i=>{const {thumb,...rest}=i;return rest})));}
-    catch(_){ try{localStorage.removeItem(ITEMS_KEY)}catch(__){} }
+    /* Browser storage full (usually video frames). Keep every case's text and drop the embedded pictures
+       first (the server keeps the originals). Never wipe the queue. */
+    const lite=o=>{if(typeof o==='string')return (o.length>2000&&o.slice(0,5)==='data:')?'':o;
+      if(Array.isArray(o))return o.map(lite);if(o&&typeof o==='object'){const r={};for(const k in o)r[k]=lite(o[k]);return r}return o};
+    for(const n of [ITEMS_MAX,300,120,40]){
+      try{localStorage.setItem(ITEMS_KEY,JSON.stringify(items.slice(0,n).map(i=>{const {thumb,...rest}=i;return lite(rest)})));return}catch(_){}}
+    try{console.warn('[queue] browser storage is full; cases are kept on the server')}catch(_){}
   }
 }
 function itemsLoad(){
@@ -6128,39 +6133,64 @@ if('serviceWorker' in navigator){window.addEventListener('load',function(){navig
   function saveSent() { try { localStorage.setItem(SENT_KEY, JSON.stringify(sent)); } catch (e) {} }
   function ready() { return typeof items !== 'undefined' && Array.isArray(items) && typeof itemsSave === 'function' && api() && localStorage.getItem('spear_key'); }
 
+  /* Save each case on its own, so one large or broken case can never hold up the others. Pictures are
+     dropped from a case that is too big to send (the server already keeps every picture). A case counts as
+     saved only when the server says it saved it. */
+  function lite(o) { if (typeof o === 'string') return (o.length > 2000 && o.slice(0, 5) === 'data:') ? '' : o;
+    if (Array.isArray(o)) return o.map(lite); if (o && typeof o === 'object') { var r = {}; for (var k in o) r[k] = lite(o[k]); return r; } return o; }
+  function body1(it) { var d = doc(it); d.id = it.uid; d.local_id = it.id; var s = JSON.stringify({ tenant: TENANT, cases: [d] });
+    if (s.length > 6000000) { d = lite(d); d.id = it.uid; d.local_id = it.id; d.pictures_trimmed = true; s = JSON.stringify({ tenant: TENANT, cases: [d] }); }
+    return s; }
+  var notSaved = 0, retry = null;
+  function badge() {
+    try {
+      var n = 0; items.forEach(function (it) { if (!it.uid || sent[it.uid] !== sig(it)) n++; });
+      var b = document.getElementById('syncBadge');
+      if (!b) { b = document.createElement('div'); b.id = 'syncBadge'; b.style.cssText = 'position:fixed;left:14px;bottom:14px;z-index:9998;padding:9px 14px;border-radius:999px;font:800 14px Inter,system-ui,Arial,sans-serif;box-shadow:0 4px 14px rgba(0,0,0,.18);cursor:pointer'; b.title = 'Click to save now'; b.onclick = function () { push(); }; document.body.appendChild(b); }
+      if (n) { b.style.background = '#f59e0b'; b.style.color = '#1a1a1a'; b.textContent = '\u26a0 ' + n + ' case' + (n > 1 ? 's' : '') + ' not saved to the server yet \u2014 keep this page open'; }
+      else { b.style.background = '#2F855A'; b.style.color = '#fff'; b.textContent = '\u2601 All cases saved'; }
+    } catch (e) {}
+  }
   async function push() {
-    if (busy || !ready()) return; busy = true;
+    if (busy || !ready()) return; busy = true; var bad = 0;
     try {
       var changed = [], live = {};
       items.forEach(function (it) { if (!it.uid) it.uid = uid(); live[it.uid] = 1; var s = sig(it); if (sent[it.uid] !== s) changed.push([it, s]); });
-      for (var i = 0; i < changed.length; i += 20) {
-        var batch = changed.slice(i, i + 20);
-        var body = { tenant: TENANT, cases: batch.map(function (p) { var d = doc(p[0]); d.id = p[0].uid; d.local_id = p[0].id; return d; }) };
-        var r = await fetch(api() + '/api/cases', { method: 'POST', headers: hdr(), body: JSON.stringify(body) });
-        if (!r.ok) throw new Error('save ' + r.status);
-        batch.forEach(function (p) { sent[p[0].uid] = p[1]; });
+      for (var i = 0; i < changed.length; i++) {
+        var p = changed[i];
+        try {
+          var r = await fetch(api() + '/api/cases', { method: 'POST', headers: hdr(), body: body1(p[0]) });
+          if (!r.ok) throw new Error('save ' + r.status);
+          var j = await r.json().catch(function () { return {}; });
+          var ok = j.saved_ids ? j.saved_ids.indexOf(p[0].uid) >= 0 : (j.saved || 0) > 0;
+          if (ok) sent[p[0].uid] = p[1]; else { bad++; console.warn('[case-sync] not saved:', (j.skipped || []).join('; ')); }
+        } catch (e) { bad++; console.warn('[case-sync] save deferred:', e.message); }
+        if (i % 10 === 9) saveSent();
       }
       /* Only cases the analyst deliberately deleted leave the server. A case that merely went missing from this
       browser (cleared storage, a full queue, another device) is never deleted; it comes back on the next pull. */
       var tomb = {}; try { tomb = JSON.parse(localStorage.getItem('spear_deleted_uids') || '{}'); } catch (e) {}
       var gone = Object.keys(sent).filter(function (u) { return !live[u] && tomb[u]; });
-      for (var j = 0; j < gone.length; j++) {
-        var rr = await fetch(api() + '/api/cases/' + encodeURIComponent(gone[j]) + '/delete', { method: 'POST', headers: hdr() });
-        if (rr.ok) { delete sent[gone[j]]; delete tomb[gone[j]]; try { localStorage.setItem('spear_deleted_uids', JSON.stringify(tomb)); } catch (e) {} }
+      for (var g = 0; g < gone.length; g++) {
+        var rr = await fetch(api() + '/api/cases/' + encodeURIComponent(gone[g]) + '/delete', { method: 'POST', headers: hdr() });
+        if (rr.ok) { delete sent[gone[g]]; delete tomb[gone[g]]; try { localStorage.setItem('spear_deleted_uids', JSON.stringify(tomb)); } catch (e) {} }
       }
       saveSent();
-      if (changed.length || gone.length) console.log('[case-sync] saved', changed.length, 'removed', gone.length);
+      if (changed.length || gone.length) console.log('[case-sync] saved', changed.length - bad, 'not saved', bad, 'removed', gone.length);
     } catch (e) { console.warn('[case-sync] save deferred:', e.message); }
-    finally { busy = false; }
+    finally { busy = false; notSaved = bad; badge(); clearTimeout(retry); if (bad) retry = setTimeout(push, 60000); }
   }
-
   async function pull() {
     if (!ready()) return;
     try {
-      var url = api() + '/api/cases?tenant=' + TENANT + (since ? '&since=' + encodeURIComponent(since) : '');
+      var first = !since; var url = api() + '/api/cases?tenant=' + TENANT + (since ? '&since=' + encodeURIComponent(since) : '&include_deleted=true');
       var r = await fetch(url, { headers: hdr() }); if (!r.ok) return;
       var j = await r.json(); since = j.now;
       var byUid = {}; items.forEach(function (it) { if (it.uid) byUid[it.uid] = it; });
+      /* first load: a case marked saved here but missing on the server never got there (an earlier save
+         could skip it), so it is sent again */
+      if (first) { var onServer = {}; (j.cases || []).forEach(function (c) { onServer[c.id] = 1; });
+        items.forEach(function (it) { if (it.uid && sent[it.uid] && !onServer[it.uid]) delete sent[it.uid]; }); }
       var changed = 0;
       (j.cases || []).forEach(function (c) {
         var d = c.data || {}, u = c.id, local = byUid[u];
@@ -6178,6 +6208,7 @@ if('serviceWorker' in navigator){window.addEventListener('load',function(){navig
       });
       saveSent();
       if (changed) { try { itemsSave(); } catch (e) {} try { render(); } catch (e) {} console.log('[case-sync] pulled', changed); }
+      badge();
     } catch (e) { console.warn('[case-sync] load deferred:', e.message); }
   }
 
