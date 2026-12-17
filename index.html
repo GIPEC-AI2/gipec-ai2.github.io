@@ -6265,8 +6265,8 @@ if('serviceWorker' in navigator){window.addEventListener('load',function(){navig
 /* 📸 Snip from screen, connected (Dec 2026).
    Eric connects SPEAR once to the page he is reading (his Facebook tab, his e-mail window, anything open).
    While it stays connected, every snip takes that page exactly as it looks at that moment, with no picker:
-     - the floating yellow SNIP box that stays on top of his page (one click), or saying "Eric, snip the image" to it;
-     - saying "Eric, snip the image" with hands-free on;
+     - the floating yellow SNIP box that stays on top of his page (one click), or saying "Hey Eric, snip the image" to it;
+     - saying "Hey Eric, snip the image" with hands-free on;
      - the Snip buttons here, which also let him drag a box around one post.
    Each snip is one still picture that goes into SPEAR like an uploaded screenshot. Nothing is recorded.
    The browser shows that the page is shared; "Disconnect" (or the browser's Stop sharing) ends it.
@@ -6356,7 +6356,7 @@ if('serviceWorker' in navigator){window.addEventListener('load',function(){navig
       '#mic{border:0;border-radius:10px;background:#1f4fb3;color:#fff;font:800 15px Inter,system-ui,Arial,sans-serif;padding:9px;cursor:pointer}#mic.on{background:#d23c3c}'+
       '#st{font-size:13px;font-weight:700;text-align:center;min-height:18px}#off{background:none;border:0;color:#cfe0ff;text-decoration:underline;font-size:12px;cursor:pointer}'+
       '</style>';
-    d.body.innerHTML='<button id="go">✂️ SNIP</button><button id="mic">🎤 Listen for “Eric”</button><div id="st">🟢 Connected to your page</div><button id="off">Disconnect</button>';
+    d.body.innerHTML='<button id="go">✂️ SNIP</button><button id="mic">🎤 Listen for “Hey Eric”</button><div id="st">🟢 Connected to your page</div><button id="off">Disconnect</button>';
     d.getElementById('go').onclick=function(){if(!quick())pipNote('Not connected — use the Snip button in SPEAR')};
     d.getElementById('mic').onclick=function(){pipListen?stopMic():startMic()};
     d.getElementById('off').onclick=disconnect;
@@ -6365,16 +6365,16 @@ if('serviceWorker' in navigator){window.addEventListener('load',function(){navig
   }
   var noteT=null;
   function pipNote(t){try{if(!pip||pip.closed)return;var s=pip.document.getElementById('st');s.textContent=t;clearTimeout(noteT);
-    noteT=setTimeout(function(){try{s.textContent=pipListen?'🎤 Say “Eric, snip the image”':'🟢 Connected to your page'}catch(e){}},2500)}catch(e){}}
-  /* The floating box listens for "Eric, can you snip the image from my screen" (and every other "Eric, ..." command,
+    noteT=setTimeout(function(){try{s.textContent=pipListen?'🎤 Say “Hey Eric, snip the image”':'🟢 Connected to your page'}catch(e){}},2500)}catch(e){}}
+  /* The floating box listens for "Hey Eric, can you snip the image from my screen" (and every other "Hey Eric, ..." command,
      handed to SPEAR Voice), so Eric can stay on his Facebook page and just talk. */
-  var SAY=/\b(eric|erik|erick|aric|spear)\b[\s\S]*\b(snip|snap|screenshot|screen shot|capture)\b/i;
+  var SAY=/\b(hey|hi|a)\s*(eric|erik|erick|aric)\b[\s\S]*\b(snip|snap|screenshot|screen shot|capture)\b/i;
   function startMic(){
     if(!pip||pip.closed)return;
     var SR=pip.SpeechRecognition||pip.webkitSpeechRecognition||window.SpeechRecognition||window.webkitSpeechRecognition;
     if(!SR){pipNote('Voice is not available here');return}
     pipListen=true;try{if(window.spearVoice&&spearVoice.pause)spearVoice.pause(true)}catch(e){}
-    var m=pip.document.getElementById('mic');m.classList.add('on');m.textContent='🎤 Listening — say “Eric, snip”';pipNote('🎤 Say “Eric, snip the image”');
+    var m=pip.document.getElementById('mic');m.classList.add('on');m.textContent='🎤 Listening — say “Hey Eric, snip”';pipNote('🎤 Say “Hey Eric, snip the image”');
     (function go(){
       if(!pipListen)return;
       var r=new SR();r.lang='en-US';r.continuous=true;r.interimResults=false;pipMic=r;
@@ -6387,14 +6387,14 @@ if('serviceWorker' in navigator){window.addEventListener('load',function(){navig
   }
   function stopMic(){var was=pipListen;pipListen=false;try{if(pipMic)pipMic.stop()}catch(e){}pipMic=null;
     try{if(was&&window.spearVoice&&spearVoice.pause)spearVoice.pause(false)}catch(e){}
-    try{if(pip&&!pip.closed){var m=pip.document.getElementById('mic');m.classList.remove('on');m.textContent='🎤 Listen for “Eric”'}}catch(e){}}
+    try{if(pip&&!pip.closed){var m=pip.document.getElementById('mic');m.classList.remove('on');m.textContent='🎤 Listen for “Hey Eric”'}}catch(e){}}
   /* ---- the round Snip button and the "connected" bar on this page ---- */
   var fab=document.createElement('button');fab.id='snipFab';fab.type='button';fab.title='Snip a post from your e-mail, your Facebook or any window';
   fab.innerHTML='<span class="i">✂️</span>Snip';fab.addEventListener('click',start);document.body.appendChild(fab);
   var bar=document.createElement('div');bar.id='snipLive';document.body.appendChild(bar);
   function paint(){
     var on=connected();fab.classList.toggle('live',on);bar.style.display=on?'flex':'none';
-    if(on){bar.innerHTML='<span>🟢 Snip is connected to your page. Say “Eric, snip the image” or tap ✂️</span>'+
+    if(on){bar.innerHTML='<span>🟢 Snip is connected to your page. Say “Hey Eric, snip the image” or tap ✂️</span>'+
       ((window.documentPictureInPicture&&!(pip&&!pip.closed))?'<button class="top">📌 Keep the Snip box on top</button>':'')+'<button class="off">Disconnect</button>';
       var t=bar.querySelector('.top');if(t)t.onclick=function(){openPip()};bar.querySelector('.off').onclick=disconnect}
   }
