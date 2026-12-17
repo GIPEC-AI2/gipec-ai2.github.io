@@ -6254,31 +6254,55 @@ if('serviceWorker' in navigator){window.addEventListener('load',function(){navig
 #snipFab .i{font-size:30px;line-height:1}
 #snipFab:hover{background:#f0c400}
 @media print{#snipFab{display:none!important}}
+#snipFab.live{border-color:#1f9d55;box-shadow:0 0 0 5px rgba(31,157,85,.35),0 6px 18px rgba(0,0,0,.3)}
+#snipLive{position:fixed;top:10px;left:50%;transform:translateX(-50%);z-index:9998;display:none;align-items:center;gap:10px;flex-wrap:wrap;justify-content:center;
+  background:#e8f7ee;border:3px solid #1f9d55;border-radius:14px;padding:8px 14px;font:800 16px Inter,system-ui,Arial,sans-serif;color:#14532d;box-shadow:0 6px 18px rgba(0,0,0,.18);max-width:calc(100vw - 24px)}
+#snipLive button{font:800 14px Inter,system-ui,Arial,sans-serif;border:0;border-radius:10px;padding:8px 12px;cursor:pointer}
+#snipLive .top{background:#ffd400;color:#1a1a1a}#snipLive .off{background:#fff;color:#7f1d1d;border:2px solid #d23c3c}
+@media print{#snipLive{display:none!important}}
 </style>
 <script id="spear-snip">
-/* 📸 Snip from screen: Eric picks a window (his e-mail, his own Facebook or Instagram, anything open),
-   drags a box around the post, and the snip goes into SPEAR exactly like an uploaded screenshot.
-   The browser asks which window to share every time, and the picture is taken once: nothing is recorded.
-   Works in Chrome and Edge on a computer; the button hides itself where screen capture is not available. */
+/* 📸 Snip from screen, connected (Dec 2026).
+   Eric connects SPEAR once to the page he is reading (his Facebook tab, his e-mail window, anything open).
+   While it stays connected, every snip takes that page exactly as it looks at that moment, with no picker:
+     - the floating yellow SNIP box that stays on top of his page (one click), or saying "Eric, snip the image" to it;
+     - saying "Eric, snip the image" with hands-free on;
+     - the Snip buttons here, which also let him drag a box around one post.
+   Each snip is one still picture that goes into SPEAR like an uploaded screenshot. Nothing is recorded.
+   The browser shows that the page is shared; "Disconnect" (or the browser's Stop sharing) ends it.
+   Works in Chrome and Edge on a computer; the buttons hide themselves where screen capture is not available. */
 (function(){
   var btn=document.getElementById('snipBtn'); if(!btn)return;
   if(!(navigator.mediaDevices&&navigator.mediaDevices.getDisplayMedia)){btn.style.display='none';return}
-  function grab(){
-    var opts={video:{displaySurface:'window'},audio:false,selfBrowserSurface:'exclude',surfaceSwitching:'exclude'};
+  var live=null,pip=null,pipMic=null,pipListen=false;
+  function connected(){return !!(live&&live.stream&&live.stream.active)}
+  function connect(){
+    var opts={video:{displaySurface:'browser'},audio:false,selfBrowserSurface:'exclude',surfaceSwitching:'include'};
     var ctl=null;try{if(window.CaptureController){ctl=new CaptureController();opts.controller=ctl}}catch(e){}
     return navigator.mediaDevices.getDisplayMedia(opts).then(function(stream){
       try{if(ctl&&ctl.setFocusBehavior)ctl.setFocusBehavior('no-focus-change')}catch(e){}
       var v=document.createElement('video');v.muted=true;v.playsInline=true;v.srcObject=stream;
-      return v.play().then(function(){return new Promise(function(r){setTimeout(r,450)})}).then(function(){
-        var c=document.createElement('canvas');c.width=v.videoWidth;c.height=v.videoHeight;
-        c.getContext('2d').drawImage(v,0,0);stream.getTracks().forEach(function(t){t.stop()});return c;
-      },function(e){stream.getTracks().forEach(function(t){t.stop()});throw e});
+      var tr=stream.getVideoTracks()[0];
+      live={stream:stream,video:v,kind:((tr&&tr.getSettings&&tr.getSettings().displaySurface)||'')};
+      if(tr)tr.addEventListener('ended',disconnect);
+      return v.play().then(function(){return new Promise(function(r){setTimeout(r,450)})}).then(function(){paint();return live});
     });
+  }
+  function disconnect(){
+    if(live){try{live.stream.getTracks().forEach(function(t){t.stop()})}catch(e){}}
+    live=null;stopMic();try{if(pip&&!pip.closed)pip.close()}catch(e){}pip=null;paint();
+  }
+  function frame(){var v=live.video,c=document.createElement('canvas');c.width=v.videoWidth;c.height=v.videoHeight;
+    c.getContext('2d').drawImage(v,0,0);return c}
+  function fail(e){
+    if(e&&e.name!=='NotAllowedError'&&e.name!=='AbortError'){var s=document.getElementById('heroStat');
+      if(s){s.className='herostat err';s.textContent='The snip did not work: '+String(e.message||e).slice(0,120)}}
+    else if(e&&window.toast)toast('Snip cancelled');
   }
   function send(canvas){
     canvas.toBlob(function(b){
-      if(!b){toast&&toast('The snip could not be saved');return}
-      var d=new Date(),stamp=d.toISOString().slice(0,16).replace(/[-:T]/g,'');
+      if(!b){window.toast&&toast('The snip could not be saved');return}
+      var d=new Date(),stamp=d.toISOString().slice(0,19).replace(/[-:T]/g,'');
       var f=new File([b],'SPEAR_snip_'+stamp+'.png',{type:'image/png'});
       if(typeof heroPick==='function')heroPick([f]);
     },'image/png');
@@ -6287,7 +6311,7 @@ if('serviceWorker' in navigator){window.addEventListener('load',function(){navig
     c.getContext('2d').drawImage(src,r.x,r.y,r.w,r.h,0,0,c.width,c.height);return c}
   function pick(src){
     var ov=document.createElement('div');ov.id='snipOv';
-    ov.innerHTML='<div class="sbar"><b>Drag a box around the post</b><button class="sgo" disabled>✓ Use this box</button><button class="sall">Use the whole window</button><button class="sno">✕ Cancel</button></div>'+
+    ov.innerHTML='<div class="sbar"><b>Drag a box around the post</b><button class="sgo" disabled>✓ Use this box</button><button class="sall">Use the whole page</button><button class="sno">✕ Cancel</button></div>'+
       '<div class="sstage"><div class="swrap"><img alt="Your snip"><div class="sbox"></div></div></div>';
     document.body.appendChild(ov);
     var img=ov.querySelector('img'),box=ov.querySelector('.sbox'),wrap=ov.querySelector('.swrap'),go=ov.querySelector('.sgo');
@@ -6307,14 +6331,75 @@ if('serviceWorker' in navigator){window.addEventListener('load',function(){navig
     go.onclick=function(){var k=src.width/img.getBoundingClientRect().width;close();
       send(crop(src,{x:sel.x*k,y:sel.y*k,w:sel.w*k,h:sel.h*k}))};
   }
+  /* Snip buttons on this page: connect the first time, then snip and drag a box */
   function start(){
-    grab().then(pick,function(e){if(e&&e.name!=='NotAllowedError'&&e.name!=='AbortError'){var s=document.getElementById('heroStat');if(s){s.className='herostat err';s.textContent='The snip did not work: '+String(e.message||e).slice(0,120)}}else if(e&&window.toast)toast('Snip cancelled')});
+    (connected()?Promise.resolve():connect().then(function(){openPip()})).then(function(){pick(frame())}).catch(fail);
   }
-  btn.addEventListener('click',start);
-  /* the same Snip as a round orange button at the bottom of the screen, beside Talk */
+  /* Floating box and voice: the whole page goes straight in, no dragging */
+  function quick(){
+    if(!connected())return false;
+    try{send(frame())}catch(e){return false}
+    if(window.toast)toast('📸 Snipped — SPEAR is checking it');
+    pipNote('✓ Sent to SPEAR');
+    return true;
+  }
+  /* ---- the floating SNIP box that stays on top of Eric's page (Chrome / Edge picture-in-picture) ---- */
+  function openPip(){
+    if(!window.documentPictureInPicture||(pip&&!pip.closed)||!connected())return Promise.resolve(false);
+    return documentPictureInPicture.requestWindow({width:260,height:230}).then(function(w){pip=w;buildPip(w);paint();return true},function(){paint();return false});
+  }
+  function buildPip(w){
+    var d=w.document;
+    d.head.innerHTML='<meta charset="utf-8"><title>SPEAR Snip</title><style>'+
+      'body{margin:0;font-family:Inter,system-ui,Arial,sans-serif;background:#0f2a5c;color:#fff;display:flex;flex-direction:column;gap:8px;padding:10px;box-sizing:border-box;height:100vh}'+
+      '#go{flex:1;border:0;border-radius:14px;background:#ffd400;color:#1a1a1a;font:900 30px Inter,system-ui,Arial,sans-serif;cursor:pointer}#go:active{background:#f0c400}'+
+      '#mic{border:0;border-radius:10px;background:#1f4fb3;color:#fff;font:800 15px Inter,system-ui,Arial,sans-serif;padding:9px;cursor:pointer}#mic.on{background:#d23c3c}'+
+      '#st{font-size:13px;font-weight:700;text-align:center;min-height:18px}#off{background:none;border:0;color:#cfe0ff;text-decoration:underline;font-size:12px;cursor:pointer}'+
+      '</style>';
+    d.body.innerHTML='<button id="go">✂️ SNIP</button><button id="mic">🎤 Listen for “Eric”</button><div id="st">🟢 Connected to your page</div><button id="off">Disconnect</button>';
+    d.getElementById('go').onclick=function(){if(!quick())pipNote('Not connected — use the Snip button in SPEAR')};
+    d.getElementById('mic').onclick=function(){pipListen?stopMic():startMic()};
+    d.getElementById('off').onclick=disconnect;
+    w.addEventListener('pagehide',function(){stopMic();pip=null;paint()});
+    setTimeout(startMic,400);   /* voice first: the box starts listening as soon as it opens */
+  }
+  var noteT=null;
+  function pipNote(t){try{if(!pip||pip.closed)return;var s=pip.document.getElementById('st');s.textContent=t;clearTimeout(noteT);
+    noteT=setTimeout(function(){try{s.textContent=pipListen?'🎤 Say “Eric, snip the image”':'🟢 Connected to your page'}catch(e){}},2500)}catch(e){}}
+  /* The floating box listens for "Eric, can you snip the image from my screen" (and every other "Eric, ..." command,
+     handed to SPEAR Voice), so Eric can stay on his Facebook page and just talk. */
+  var SAY=/\b(eric|erik|erick|aric|spear)\b[\s\S]*\b(snip|snap|screenshot|screen shot|capture)\b/i;
+  function startMic(){
+    if(!pip||pip.closed)return;
+    var SR=pip.SpeechRecognition||pip.webkitSpeechRecognition||window.SpeechRecognition||window.webkitSpeechRecognition;
+    if(!SR){pipNote('Voice is not available here');return}
+    pipListen=true;try{if(window.spearVoice&&spearVoice.pause)spearVoice.pause(true)}catch(e){}
+    var m=pip.document.getElementById('mic');m.classList.add('on');m.textContent='🎤 Listening — say “Eric, snip”';pipNote('🎤 Say “Eric, snip the image”');
+    (function go(){
+      if(!pipListen)return;
+      var r=new SR();r.lang='en-US';r.continuous=true;r.interimResults=false;pipMic=r;
+      r.onresult=function(e){for(var i=e.resultIndex;i<e.results.length;i++){if(!e.results[i].isFinal)continue;var t=e.results[i][0].transcript,V=window.spearVoice;
+        if(V&&V.handle){if(!(V.busy&&V.busy()))V.handle(t,true)}else if(SAY.test(t))quick()}};
+      r.onerror=function(e){if(e.error==='not-allowed'||e.error==='service-not-allowed'){stopMic();pipNote('Allow the microphone, then try again')}};
+      r.onend=function(){if(pipListen)setTimeout(go,300)};
+      try{r.start()}catch(e){}
+    })();
+  }
+  function stopMic(){var was=pipListen;pipListen=false;try{if(pipMic)pipMic.stop()}catch(e){}pipMic=null;
+    try{if(was&&window.spearVoice&&spearVoice.pause)spearVoice.pause(false)}catch(e){}
+    try{if(pip&&!pip.closed){var m=pip.document.getElementById('mic');m.classList.remove('on');m.textContent='🎤 Listen for “Eric”'}}catch(e){}}
+  /* ---- the round Snip button and the "connected" bar on this page ---- */
   var fab=document.createElement('button');fab.id='snipFab';fab.type='button';fab.title='Snip a post from your e-mail, your Facebook or any window';
   fab.innerHTML='<span class="i">✂️</span>Snip';fab.addEventListener('click',start);document.body.appendChild(fab);
-  window.spearSnip={pick:pick,send:send};
+  var bar=document.createElement('div');bar.id='snipLive';document.body.appendChild(bar);
+  function paint(){
+    var on=connected();fab.classList.toggle('live',on);bar.style.display=on?'flex':'none';
+    if(on){bar.innerHTML='<span>🟢 Snip is connected to your page. Say “Eric, snip the image” or tap ✂️</span>'+
+      ((window.documentPictureInPicture&&!(pip&&!pip.closed))?'<button class="top">📌 Keep the Snip box on top</button>':'')+'<button class="off">Disconnect</button>';
+      var t=bar.querySelector('.top');if(t)t.onclick=function(){openPip()};bar.querySelector('.off').onclick=disconnect}
+  }
+  btn.addEventListener('click',start);
+  window.spearSnip={pick:pick,send:send,quick:quick,start:start,connected:connected,disconnect:disconnect};
 })();
 </script>
 <script id="spear-attack-alert">
