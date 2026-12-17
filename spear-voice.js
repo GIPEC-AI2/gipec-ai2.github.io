@@ -76,7 +76,7 @@
   }
   function speak(t, done) {
     hush(); var my = spk, list = chunksOf(t), ended = false, guard = null;
-    function finish() { if (ended || my !== spk) return; ended = true; clearTimeout(guard); talking = false; talkEnd = Date.now(); if (done) done(); }
+    function finish() { if (ended || my !== spk) return; ended = true; clearTimeout(guard); talking = false; talkEnd = Date.now(); if (hands) attnUntil = Math.max(attnUntil, Date.now() + 9000); if (done) done(); }
     if (!list.length) return finish();
     talking = true; lastSaid = letters(t); guard = setTimeout(finish, 6000 + String(t).length * 110);
     var ready = list.map(function (c) { var p = clip(c); p.catch(function () {}); return p; });
@@ -158,18 +158,39 @@
     speak('Start with Hey Lisa. You can say: open, and any page name. Press, and any button name. Scroll down. Search for a word. Or ask, what can I do here.'); }
 
   /* ---- what was said -> what to do ---- */
-  function handle(raw, free) {
-    var t = String(raw || '').trim(), s = t.toLowerCase().replace(/[.,!?]+$/g, '').replace(/\s+/g, ' ');
-    /* The assistant's name is Lisa. Wake words: "Hey Lisa, ..." ("Lisa, ..." works too). With hands-free on, she only acts on
-       sentences that start with them (and on yes / no or an answer right after it asks him something), so room
-       talk and the TV are ignored. Polite words are dropped: "Hey Lisa, can you open the next case please". */
+  /* small words people say while they think ("uh", "um"): never a command, and never a reason to cut him off */
+  function tidy(x) { return String(x || '').replace(/\b(uh+|um+|uhm+|erm|hmm+|mm+)\b[,.]?/gi, ' ').replace(/\s+/g, ' ').trim(); }
+  function waitFor(text) {                       /* how long to stay quiet before deciding he has finished */
+    var x = String(text || '').trim().toLowerCase();
+    if (pending) return 1300;
+    if (!x) return 6000;
+    if (/\b(uh+|um+|uhm+|er|erm|ah|hmm+|and|but|so|or|the|a|an|to|of|for|with|about|that|which|what|my|is|are|was|in|on|at|from|can you|could you|i want|i need|i was|hey|lisa)[,.]?$/.test(x)) return 5000;   /* he is mid-thought */
+    return 2600;
+  }
+  var NAMES = '(?:a?lisa|e?lisa|liza|leesa|lesa|leeza|alyssa|lissa)';
+  var WAKE = new RegExp('^(?:(?:so|okay|ok|well|and|yes|yeah|now)[, ]+){0,2}(?:(?:hey there|hey|hay|hi|a|ok|okay|hello|he|say)[,]?\\s*)?' + NAMES + '\\b[,:.!?]?\\s*', 'i');
+  var WAKE_MID = new RegExp('\\b(?:hey|hay|hi|ok|okay|hello)[,]?\\s+' + NAMES + '\\b', 'i');
+  var WAKE_END = new RegExp('[, ]+(?:hey\\s+)?' + NAMES + '[.!?]?$', 'i');
+  var attnUntil = 0;                             /* after her name, or after she answers, he can keep talking without saying it again */
+  function chime() { try { var AC = window.AudioContext || window.webkitAudioContext; if (!AC) return; var c = chime.c || (chime.c = new AC()), o = c.createOscillator(), g = c.createGain();
+    o.frequency.value = 880; g.gain.value = 0.06; o.connect(g); g.connect(c.destination); o.start(); o.stop(c.currentTime + 0.12); } catch (e) {} }
+
+  function handle(raw, free, noAI, softIn) {
+    var t = tidy(raw);
+    if (free) { var mid = t.search(WAKE_MID); if (mid > 0) t = t.slice(mid); }       /* "…room talk… hey Lisa, open history" */
+    var s = t.toLowerCase().replace(/[.,!?]+$/g, '').replace(/\s+/g, ' ');
+    /* The assistant's name is Lisa. With hands-free on she only acts on what is said to her: a sentence with her name
+       ("Hey Lisa, ..."), a yes / no or an answer right after she asks, or what he says in the few seconds after she
+       speaks. Room talk and the TV are ignored. Polite words are dropped: "can you open the next case please". */
     if (free && isEcho(s)) return;
-    var wake = /^((hey|hay|hi|a|ok|okay)[,]?\s*)?(lisa|liza|leesa|lesa|leeza|elisa)\b[,:.]?\s*/i, addressed = wake.test(s);
-    if (addressed) { s = s.replace(wake, ''); t = t.replace(wake, '');
-      var polite = /^(can you|could you|would you|will you|can u|please|go ahead and)[,]?\s+/i;
-      for (var k = 0; k < 3; k++) { s = s.replace(polite, ''); t = t.replace(polite, ''); }
-      s = s.replace(/,?\s*(please|for me|thank you|thanks)$/i, ''); }
-    if (!s) { if (addressed) say('ok', 'I am listening. Say what you want, or say help.'); return; }
+    var hit = WAKE.test(s), hitEnd = !hit && WAKE_END.test(s), inAttn = Date.now() < attnUntil, addressed = hit || hitEnd || inAttn;
+    var soft = !!softIn || (!!free && !hit && !hitEnd && inAttn);      /* he did not say her name: answer only if she understands */
+    if (hit) { s = s.replace(WAKE, ''); t = t.replace(WAKE, ''); }
+    if (hitEnd) { s = s.replace(WAKE_END, ''); t = t.replace(WAKE_END, ''); }
+    var polite = /^(can you|could you|would you|will you|can u|please|go ahead and|i want you to|i need you to)[,]?\s+/i;
+    for (var k = 0; k < 3; k++) { s = s.replace(polite, ''); t = t.replace(polite, ''); }
+    s = s.replace(/,?\s*(please|for me|thank you|thanks)$/i, '');
+    if (!s) { if (hit || hitEnd) { attnUntil = Date.now() + 12000; chime(); if (!pending) show('<div class="h">Lisa</div><div class="ok">Yes? I am listening\u2026 take your time.</div>'); } return; }
     var following = Date.now() < followUntil;                 /* SPEAR just asked him something */
     if (free && !addressed && !pending && !following) return;
     log({ heard: t, handsFree: !!free });
@@ -177,6 +198,7 @@
     followUntil = 0;
     if (pending) { if (/^(yes|yeah|yep|yes please|confirm|confirmed|do it|go ahead|correct|ok|okay)$/.test(s)) return yes(); if (/^(no|nope|cancel|stop|wait|don't|do not|no thanks)\b/.test(s)) return no();
       return say('bad', 'Please say just \u201cyes\u201d or \u201cno\u201d, or tap a button.', !free); }
+    if (!noAI && !quick(s)) return think(t, free, soft);
     if (/\b(snip|snap it|screenshot|screen shot|capture (it|this|that|the (page|screen|image|picture|post)))\b/.test(s)) return snipCmd();
     if (/\b(auto ?scrap(e|ing|er)?|auto ?pull|open[ -]?source scrap(e|ing)?|scraping|scraper)\b/.test(s)) {
       var want = /\b(off|stop|disable|turn it off)\b/.test(s) ? false : /\b(on|start|enable|turn it on)\b/.test(s) ? true : null;
@@ -188,6 +210,12 @@
     if (/\b(change|switch|different|another|new|next|other)\b.*\bvoice\b/.test(s)) return nextVoice();
     if (/^(who are you|what'?s your name|what is your name)\b/.test(s)) return say('ok', 'I am Lisa, your SPEAR assistant. Say Hey Lisa, help, to hear what I can do.');
     if (/^(help|what can i say|commands)\b/.test(s)) return help();
+    if (/\b(excel|spreadsheet|spread sheet)\b/.test(s)) {
+      if (PAGE === 'history' && /\b(download|press|click|get|make|build)\b/.test(s) && pressByName('download excel file', 1)) return;
+      var xp = /\btelegram\b/.test(s) ? ['telegram', 'Telegram'] : /\byou ?tube\b/.test(s) ? ['youtube', 'YouTube'] : /\btik ?tok\b/.test(s) ? ['tiktok', 'TikTok'] : /\bblue ?sky\b/.test(s) ? ['bluesky', 'Bluesky']
+        : /\b(twitter|x)\b/.test(s) ? ['x', 'X'] : /\b(all|every|everything)\b/.test(s) ? ['all', 'all platforms'] : ['meta', 'Meta'];
+      return goSoon('history.html?xls=' + xp[0], 'Opening the ' + xp[1] + ' Excel file. Pick the month. Then say: Hey Lisa, press download Excel file.');
+    }
     /* Meta case files: "Hey Lisa, how many Meta case files do I have?", "...open my Meta files", "...Meta Excel" */
     if (/\b(meta|facebook|face book|instagram|threads|whatsapp|messenger)\b/.test(s) && !/\breported\b/.test(s)) {
       if (/\b(excel|spreadsheet|sheet|download|export|print)\b/.test(s)) return goSoon('history.html?xls=meta', 'Opening your Meta files for Excel. Pick the month, then click Download Excel file.');
@@ -248,9 +276,49 @@
     if (PAGE !== 'home' && PAGE !== 'report' && /^(read|read it|read this|read the page|read it to me|read this page)$/.test(s)) return readPage();
     if (pressByName(s, 1)) return;                       /* he just said the name of a button */
     if (free && !addressed) return;
-    if (!free && insertText(t)) return;
-    /* not sure what he wants: SPEAR asks him back and listens for the answer (no need to say "Hey Lisa" again) */
-    clarify('Sorry, I am not sure what you want. I heard: ' + t + '. You can name a page to open, or a button to press. Or ask, what can I do here. You can answer without saying Hey Lisa.');
+    if (!noAI) return think(t, free, soft);
+    if (soft) return;
+    attnUntil = Date.now() + 15000;
+    say('bad', 'Sorry, I did not get that. Please say it another way.');
+  }
+
+  /* ---- plain, exact commands run at once; everything else goes to her understanding first ---- */
+  function quick(s) {
+    if (/^(stop|be quiet|quiet|stop reading|stop talking|help|what can i say|commands|snip|snip it|snip the image|snip the image from my screen|screenshot|next|next case|open the next case|confirm|approve|dismiss|reject|report to platform|report it|escalate|read it|read the case|open the dossier|hands free|hands-free|keep listening|stop listening|go back|back|refresh|reload|where am i|change your voice|who are you|what is your name|what can i do here|close|close it|never mind)$/.test(s)) return true;
+    if (/^(scroll|page) (up|down)/.test(s) || /^(go to the |to the |scroll to the )?(top|bottom)$/.test(s)) return true;
+    if (/^(type|teach|note|add a note|correction|correct this|you missed|click on|click|press|tap|push|hit) /.test(s)) return true;
+    if (/^turn (on|off) the auto ?scrape$/.test(s) || /^turn the auto ?scrape (on|off)$/.test(s)) return true;
+    var m = s.match(/^(?:go to|open|show me|take me to)\s+(?:the |my )?(.{2,30})$/);
+    if (m && m[1].split(' ').length <= 3) for (var i = 0; i < NAV.length; i++) if (NAV[i][0].test(m[1])) return true;
+    return false;
+  }
+  /* ---- her understanding (on the SPEAR server): works out what he meant, searches the cases for his key words ---- */
+  var thinkN = 0;
+  function think(t, free, soft) {
+    var k = ''; try { k = localStorage.getItem('spear_key') || ''; } catch (e) {}
+    if (!k || !window.fetch) return handle(t, free, true, soft);
+    var my = ++thinkN, names = [];
+    if (!pending) show('<div class="h">Lisa</div><div class="heard">\u201c' + esc(t) + '\u201d</div><div class="ok">Let me check\u2026</div>');
+    try { controls().forEach(function (c) { if (!c.opt && c.name.length < 40 && names.indexOf(c.name) < 0 && !(c.el.closest && c.el.closest('#spside'))) names.push(c.name); }); } catch (e) {}
+    var ctl = window.AbortController ? new AbortController() : null, to = setTimeout(function () { if (ctl) ctl.abort(); }, 16000);
+    fetch(api() + '/api/lisa', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Spear-Key': k },
+      body: JSON.stringify({ text: t, page: pageName(), buttons: names.slice(0, 30) }), signal: ctl ? ctl.signal : undefined })
+      .then(function (r) { clearTimeout(to); if (!r.ok) throw new Error('lisa ' + r.status); return r.json(); })
+      .then(function (j) { if (my !== thinkN) return; log({ meant: j.heard, kind: j.kind, command: j.command || '' });
+        if (j.kind === 'command' && j.command) return handle(j.command, false, true);
+        if (j.kind === 'find' && j.find) return found(j);
+        if (j.kind === 'answer' && j.say) return say('ok', j.say);
+        if (j.kind === 'ask' && j.say) { if (soft) { pan.classList.remove('show'); return; } return clarify(j.say); }
+        handle(t, free, true, soft); })
+      .catch(function () { clearTimeout(to); if (my !== thinkN) return; handle(t, free, true, soft); });
+  }
+  /* he was looking for cases or pictures: say what the search found and put the cases on the screen */
+  function found(j) {
+    var f = j.find || {}, q = f.screen_query || '';
+    if (!f.total || !q) return say(f.total ? 'ok' : 'bad', j.say);
+    if (PAGE === 'history') { var b = document.querySelector('input[type="search"]'); if (b) { b.value = q; b.dispatchEvent(new Event('input', { bubbles: true })); try { b.scrollIntoView({ block: 'start', behavior: 'smooth' }); } catch (e) {} }
+      return say('ok', j.say + ' They are on your screen.'); }
+    goSoon('history.html?find=' + encodeURIComponent(q), j.say + ' I am opening them in Upload history.');
   }
 
   function nextVoice() { var i = (LVOICES.indexOf(lisaVoice()) + 1) % LVOICES.length; try { localStorage.setItem('spear_lisa_voice', LVOICES[i]); } catch (e) {}
@@ -320,7 +388,7 @@
   }
   /* she says where she is going, then goes (as soon as she has finished speaking) */
   function goSoon(url, text) { var went = false; function leave() { if (went) return; went = true; location.href = url; }
-    show('<div class="h">Lisa</div><div class="ok">' + esc(text) + '</div>'); speak(text, function () { setTimeout(leave, 250); }); setTimeout(leave, 7000); }
+    show('<div class="h">Lisa</div><div class="ok">' + esc(text) + '</div>'); speak(text, function () { setTimeout(leave, 250); }); setTimeout(leave, 7000 + String(text).length * 110); }
 
   try { var realOpen = window.open; window.open = function (u) { var w = null; try { w = realOpen.apply(window, arguments); } catch (e) {}
     if (!w && typeof u === 'string' && u && !/^(about:|javascript:)/i.test(u)) { try { location.href = u; } catch (e) {} } return w; }; } catch (e) {}
@@ -452,17 +520,21 @@
     if (!SR) { show('<div class="h">Voice is not available in this browser</div><div class="bad">Use Chrome, Edge or Safari for voice control.</div>'); return; }
     if (on) { try { rec.stop(); } catch (e) {} return; }
     if (hands && hrec) return;
-    rec = new SR(); rec.lang = 'en-US'; rec.interimResults = true; rec.continuous = false; rec.maxAlternatives = 1;
-    var finalText = '';
-    rec.onstart = function () { on = true; btn.classList.add('on'); btn.innerHTML = '<span class="i">🎤</span>Listening'; if (!pending) show('<div class="h">Listening…</div><div class="heard">Say what you want SPEAR to do.</div>'); };
-    rec.onresult = function (e) { var t = ''; for (var i = e.resultIndex; i < e.results.length; i++) { t += e.results[i][0].transcript; if (e.results[i].isFinal) finalText += e.results[i][0].transcript; }
-      var h = pan.querySelector('.heard'); if (h) h.textContent = '“' + t + '”'; else if (!pending) show('<div class="h">I heard</div><div class="heard">“' + esc(t) + '”</div>'); };
+    rec = new SR(); rec.lang = 'en-US'; rec.interimResults = true; rec.continuous = true; rec.maxAlternatives = 1;
+    var finalText = '', sil = null, cap = null;
+    function arm(x) { clearTimeout(sil); sil = setTimeout(function () { try { rec.stop(); } catch (e) {} }, waitFor(x)); }   /* a pause or an "um" does not end it */
+    rec.onstart = function () { on = true; btn.classList.add('on'); btn.innerHTML = '<span class="i">🎤</span>Listening'; if (!pending) show('<div class="h">Listening…</div><div class="heard">Take your time. I am listening.</div>');
+      arm(''); cap = setTimeout(function () { try { rec.stop(); } catch (e) {} }, 60000); };
+    rec.onresult = function (e) { var live = ''; for (var i = e.resultIndex; i < e.results.length; i++) { if (e.results[i].isFinal) finalText += ' ' + e.results[i][0].transcript; else live += e.results[i][0].transcript; }
+      var all = (finalText + ' ' + live).trim(); arm(all);
+      var h = pan.querySelector('.heard'); if (h) h.textContent = '“' + all + '”'; else if (!pending) show('<div class="h">I heard</div><div class="heard">“' + esc(all) + '”</div>'); };
     rec.onerror = function (e) { if (e.error === 'not-allowed' || e.error === 'service-not-allowed') say('bad', 'The microphone is blocked. Allow the microphone for this site in your browser, then tap Talk again.', false); };
-    rec.onend = function () { on = false; btn.classList.remove('on'); btn.innerHTML = '<span class="i">🎤</span>Talk'; if (finalText) handle(finalText); };
+    rec.onend = function () { clearTimeout(sil); clearTimeout(cap); on = false; btn.classList.remove('on'); btn.innerHTML = hands ? '<span class="i">👂</span>Listening' : '<span class="i">🎤</span>Talk'; if (finalText.trim()) handle(finalText.trim()); };
     try { hush(); rec.start(); } catch (e) { on = false; }
   }
   /* ---- hands-free: keeps listening so Eric never has to tap; turned on once, remembered on every page ---- */
-  var hands = false, hrec = null, paused = false;
+  var hands = false, hrec = null, paused = false, hbuf = '', hsil = null;
+  function hflush() { clearTimeout(hsil); var x = hbuf.trim(); hbuf = ''; if (x) handle(x, true); }
   try { hands = localStorage.getItem('spear_hands_free') === '1'; } catch (e) {}
   var hb = document.createElement('button'); hb.id = 'svHands'; hb.type = 'button';
   hb.style.cssText = 'position:fixed;right:194px;bottom:30px;z-index:9999;border:3px solid #fff;border-radius:999px;padding:12px 16px;font:800 15px system-ui,sans-serif;cursor:pointer;box-shadow:0 6px 18px rgba(0,0,0,.25)';
@@ -484,10 +556,17 @@
   }
   function handsLoop() {
     if (!hands || paused || !SR || hrec || on) return;
-    var r = new SR(); r.lang = 'en-US'; r.continuous = true; r.interimResults = false; r.maxAlternatives = 1; hrec = r;
-    r.onresult = function (e) { for (var i = e.resultIndex; i < e.results.length; i++) { if (!e.results[i].isFinal) continue;
-      if (talking || Date.now() - talkEnd < 1500) continue;          /* never act on Lisa's own voice */
-      handle(e.results[i][0].transcript, true); } };
+    var r = new SR(); r.lang = 'en-US'; r.continuous = true; r.interimResults = true; r.maxAlternatives = 1; hrec = r;
+    r.onresult = function (e) { var live = '';
+      for (var i = e.resultIndex; i < e.results.length; i++) { var tr = e.results[i][0].transcript;
+        if (!e.results[i].isFinal) { live += tr; continue; }
+        if (talking || Date.now() - talkEnd < 1500) continue;          /* never act on Lisa's own voice */
+        hbuf += ' ' + tr; }
+      if (talking) return;
+      var all = (hbuf + ' ' + live).trim(); if (!all) return;
+      if (!pending && (WAKE_MID.test(all) || WAKE.test(tidy(all)) || Date.now() < attnUntil || Date.now() < followUntil))
+        show('<div class="h">Listening\u2026</div><div class="heard">\u201c' + esc(all) + '\u201d</div><div style="font-size:13px;color:#5b6678">Take your time.</div>');
+      clearTimeout(hsil); hsil = setTimeout(hflush, waitFor(all)); };
     r.onerror = function (e) { if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { hands = false; paintHands();
       say('bad', 'The microphone is blocked. Allow the microphone for this site, then turn hands-free on again.', false); } };
     r.onend = function () { hrec = null; if (hands && !paused) setTimeout(handsLoop, 400); };
