@@ -29,8 +29,23 @@
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
   function show(html) { pan.innerHTML = '<button class="x" type="button" aria-label="Close">×</button>' + html; pan.classList.add('show'); pan.querySelector('.x').onclick = function () { pan.classList.remove('show'); pending = null; }; }
   var talking = false, talkEnd = 0;
-  function speak(t, done) { try { if (!window.speechSynthesis) { if (done) done(); return; } speechSynthesis.cancel(); var u = new SpeechSynthesisUtterance(String(t).slice(0, 900)); u.rate = 0.95;
-    u.onstart = function () { talking = true; }; u.onend = u.onerror = function () { talking = false; talkEnd = Date.now(); if (done) done(); }; talking = true; speechSynthesis.speak(u); } catch (e) { talking = false; if (done) done(); } }
+  /* SPEAR's voice: a smooth female voice, the most natural one this computer has
+     (Edge: Microsoft Aria / Jenny natural voices; Chrome: Google US English; Windows: Zira). */
+  var VOICE = null;
+  function pickVoice() { try { var vs = (window.speechSynthesis && speechSynthesis.getVoices()) || []; if (!vs.length) return null;
+    var en = vs.filter(function (v) { return /^en[-_]/i.test(v.lang || ''); });
+    var pref = [/aria.*natural|natural.*aria/i, /jenny.*natural|natural.*jenny/i, /(ava|emma|michelle|sonia|libby|natasha).*natural/i,
+      /google us english/i, /google uk english female/i, /samantha/i, /zira/i, /\bfemale\b/i];
+    for (var i = 0; i < pref.length; i++) { for (var j = 0; j < en.length; j++) if (pref[i].test(en[j].name)) return en[j]; } return null; } catch (e) { return null; } }
+  try { VOICE = pickVoice(); if (window.speechSynthesis) speechSynthesis.addEventListener('voiceschanged', function () { VOICE = pickVoice(); }); } catch (e) {}
+  function speak(t, done) { try { if (!window.speechSynthesis) { if (done) done(); return; } speechSynthesis.cancel(); if (!VOICE) VOICE = pickVoice();
+    var parts = String(t).slice(0, 1200).match(/[^.!?]+[.!?]*\s*/g) || [String(t)], chunks = [], cur = '';
+    parts.forEach(function (p) { if ((cur + p).length > 180 && cur) { chunks.push(cur); cur = ''; } cur += p; }); if (cur.trim()) chunks.push(cur);
+    talking = true;
+    chunks.forEach(function (c, i) { var u = new SpeechSynthesisUtterance(c.trim()); if (VOICE) { u.voice = VOICE; u.lang = VOICE.lang; } u.rate = 0.92; u.pitch = 1.05;
+      if (i === chunks.length - 1) u.onend = u.onerror = function () { talking = false; talkEnd = Date.now(); if (done) done(); };
+      speechSynthesis.speak(u); });
+    if (!chunks.length) { talking = false; if (done) done(); } } catch (e) { talking = false; if (done) done(); } }
   function say(kind, text, talk) { show('<div class="h">SPEAR</div><div class="' + kind + '">' + esc(text) + '</div>'); if (talk !== false) speak(text); }
   function log(entry) { try { var l = JSON.parse(localStorage.getItem('spear_voice_log') || '[]'); l.push(Object.assign({ at: new Date().toISOString(), page: PAGE }, entry)); localStorage.setItem('spear_voice_log', JSON.stringify(l.slice(-300))); } catch (e) {} }
 
@@ -86,7 +101,7 @@
     report: ['“Correction …” or “You missed …” — rewrites the dossier with your correction', '“Report for law enforcement”, “…for Meta”, “…for another platform”',
       '“Read the verdict”', '“Copy for Meta”', '“Download the PDF”'],
     brand: ['“Brands spotted”', '“Upload examples” (then tap the box to pick the video)'],
-    all: ['Start with “Hey Eric, can you …” — e.g. “Hey Eric, can you open the next case”', '“Hey Eric, how many cases do I have in the queue?”', '“Hey Eric, can you snip the image from my screen” — takes the page you connected (Facebook, e-mail…) and sends it to SPEAR',
+    all: ['Start with “Hey Eric, can you …” — e.g. “Hey Eric, can you open the next case”', '“Hey Eric, how many cases do I have in the queue?”', '“Hey Eric, how many Meta case files do I have?” / “…open my Meta files” / “…Meta Excel file”', '“Hey Eric, can you snip the image from my screen” — takes the page you connected (Facebook, e-mail…) and sends it to SPEAR',
       '“Hey Eric, turn on the autoscrape” / “…turn off the autoscrape” — open-source scraping', '“Hey Eric, hands free” — I keep listening, no tapping; “Hey Eric, stop listening” turns it off',
       '“Teach … means …” — e.g. “teach blues means fentanyl pills”', '“Type …” — types into the box you tapped', '“Go to brand safety” / “Go to the review queue”', '“Stop” — stops reading', '“Help”']
   };
@@ -122,6 +137,12 @@
     if (/^(hands free|hands-free|keep listening|always listen|listen all the time)\b/.test(s)) return setHands(true);
     if (/^(stop listening|hands free off|hands-free off|turn off (the )?(microphone|mic)|go to sleep)\b/.test(s)) return setHands(false);
     if (/^(help|what can i say|commands)\b/.test(s)) return help();
+    /* Meta case files: "Hey Eric, how many Meta case files do I have?", "...open my Meta files", "...Meta Excel" */
+    if (/\b(meta|facebook|face book|instagram|threads|whatsapp|messenger)\b/.test(s)) {
+      if (/\b(excel|spreadsheet|sheet|download|export|print)\b/.test(s)) return goSoon('history.html?xls=meta', 'Opening your Meta files for Excel. Pick the month, then click Download Excel file.');
+      if (/\b(open|show|go to|pull up|bring up|see|look at|take me|list)\b/.test(s) && !/\bhow many\b/.test(s)) return goSoon('ops.html#meta', 'Opening your Meta case files.');
+      return metaReport();
+    }
     /* "Eric, how many cases do I have in the queue?" — SPEAR counts them and tells him */
     if ((/\b(how many|how much|number of|count|what'?s left|anything left|what do i have)\b/.test(s) && /\b(cases?|queue|left|waiting|pending|to do|review|work)\b/.test(s)) ||
         /^(what'?s|what is) (in|on) (my|the) queue/.test(s)) return queueReport();
@@ -207,6 +228,31 @@
       .then(function (j) { tell((j.cases || []).filter(function (c) { return !c.deleted; }).map(function (c) { return c.data || {}; })); })
       .catch(function () { say('bad', 'I could not reach the server to count your cases. Try again in a minute.'); });
   }
+
+  /* ---- Meta case files, counted the same way as the Meta files page ---- */
+  var META_RX = /facebook|instagram|threads|whatsapp|messenger|fb\.com|fb\.me|\bmeta\b/i;
+  function isMeta(i) { return i.meta === true || [i.source_app, i.platform, String(i.url || '').split(' ')[0]].some(function (v) { return v && META_RX.test(String(v)); }); }
+  function allCases(cb) {
+    var L = itemsList(); if (PAGE === 'home' && L.length) return cb(L);
+    fetch(api() + '/api/cases?tenant=gipec', { headers: { 'X-Spear-Key': localStorage.getItem('spear_key') || '' } })
+      .then(function (r) { return r.json(); })
+      .then(function (j) { cb((j.cases || []).filter(function (c) { return !c.deleted; }).map(function (c) { return c.data || {}; })); })
+      .catch(function () { say('bad', 'I could not reach the server to count your cases. Try again in a minute.'); });
+  }
+  function metaReport() {
+    allCases(function (list) {
+      var m = list.filter(function (i) { return i && isMeta(i); });
+      var now = new Date(), month = now.toISOString().slice(0, 7), today = now.toISOString().slice(0, 10);
+      var mon = m.filter(function (i) { return String(i.captured || '').slice(0, 7) === month; }).length;
+      var day = m.filter(function (i) { return String(i.captured || '').slice(0, 10) === today; }).length;
+      var wait = m.filter(function (i) { return !i.archived && (i.status || 'Pending') === 'Pending'; }).length;
+      var t = m.length ? 'You have ' + m.length + ' Meta case file' + (m.length === 1 ? '' : 's') + ' in all. ' + mon + ' this month' + (day ? ', and ' + day + ' today' : '') + '. ' +
+        (wait ? wait + ' of them ' + (wait === 1 ? 'is' : 'are') + ' still waiting for your review.' : 'None are waiting for review.') +
+        ' Say: Hey Eric, open my Meta files. Or: Hey Eric, Meta Excel file.' : 'I do not see any Meta case files yet. Files you load from Facebook, Instagram or the other Meta apps will be counted here.';
+      say('ok', t);
+    });
+  }
+  function goSoon(url, text) { say('ok', text); setTimeout(function () { location.href = url; }, 2600); }
 
   /* ---- "snip": takes the page Eric connected with the yellow Snip button ---- */
   function snipCmd() {
